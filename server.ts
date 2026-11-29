@@ -12,6 +12,7 @@ const DATA_DIR = path.resolve(process.cwd(), 'data');
 const APPS_FILE = path.join(DATA_DIR, 'apps.json');
 const PUBLIC_APPS_FILE = path.resolve(process.cwd(), 'public', 'apps.json');
 const ADMIN_FILE = path.resolve(process.cwd(), 'public', 'admin.json');
+const ROOT_ADMIN_FILE = path.resolve(process.cwd(), 'admin.json');
 const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
 const APK_DIR = path.resolve(process.cwd(), 'public', 'apk');
 const SESSION_SECRET =
@@ -133,11 +134,10 @@ function getEnvAdminPasscode(): string {
     : '';
 }
 
-function readStoredAdmin(): StoredAdminCredential | null {
-  ensureDirs();
-  if (!fs.existsSync(ADMIN_FILE)) return null;
+function parseAdminFile(filePath: string): StoredAdminCredential | null {
+  if (!fs.existsSync(filePath)) return null;
   try {
-    const raw = fs.readFileSync(ADMIN_FILE, 'utf-8');
+    const raw = fs.readFileSync(filePath, 'utf-8');
     const parsed = JSON.parse(raw) as Partial<StoredAdminCredential>;
     if (
       typeof parsed.salt === 'string' &&
@@ -150,13 +150,23 @@ function readStoredAdmin(): StoredAdminCredential | null {
         iterations: parsed.iterations,
         salt: parsed.salt,
         hash: parsed.hash,
-        createdAt: parsed.createdAt || new Date().toISOString(),
+        createdAt: parsed.createdAt || '',
       };
     }
   } catch {
     // ignore malformed admin file
   }
   return null;
+}
+
+function readStoredAdmin(): StoredAdminCredential | null {
+  ensureDirs();
+  const publicCred = parseAdminFile(ADMIN_FILE);
+  const rootCred = parseAdminFile(ROOT_ADMIN_FILE);
+  if (publicCred && rootCred) {
+    return rootCred.createdAt > publicCred.createdAt ? rootCred : publicCred;
+  }
+  return publicCred || rootCred;
 }
 
 function isAdminConfigured(): { configured: boolean; source: 'env' | 'setup' | 'none' } {

@@ -26,6 +26,48 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+
+          if (fs.existsSync(distDir)) {
+            const readValidAdmin = (filePath: string) => {
+              if (!fs.existsSync(filePath)) return null;
+              try {
+                const raw = fs.readFileSync(filePath, 'utf-8');
+                const parsed = JSON.parse(raw) as {
+                  salt?: string;
+                  hash?: string;
+                  createdAt?: string;
+                };
+                if (parsed && parsed.salt && parsed.hash) {
+                  return {raw, createdAt: parsed.createdAt || ''};
+                }
+              } catch {
+                // ignore malformed json
+              }
+              return null;
+            };
+
+            const publicAdmin = readValidAdmin(
+              path.resolve(__dirname, 'public/admin.json'),
+            );
+            const rootAdmin = readValidAdmin(
+              path.resolve(__dirname, 'admin.json'),
+            );
+
+            let chosen = publicAdmin;
+            if (
+              rootAdmin &&
+              (!publicAdmin || rootAdmin.createdAt > publicAdmin.createdAt)
+            ) {
+              chosen = rootAdmin;
+            }
+            if (chosen) {
+              fs.writeFileSync(
+                path.resolve(distDir, 'admin.json'),
+                chosen.raw.endsWith('\n') ? chosen.raw : `${chosen.raw}\n`,
+                'utf-8',
+              );
+            }
+          }
         },
       },
     ],

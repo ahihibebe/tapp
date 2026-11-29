@@ -288,7 +288,9 @@ async function derivePbkdf2Hex(
 
 export async function readRepoAdminCredential(): Promise<RepoAdminCredential | null> {
   try {
-    const res = await fetch('./admin.json', { cache: 'no-store' });
+    const res = await fetch(`./admin.json?t=${Date.now()}`, {
+      cache: 'no-store',
+    });
     const ct = res.headers.get('content-type') || '';
     if (!res.ok || !ct.includes('application/json')) return null;
     const parsed = (await res.json()) as Partial<RepoAdminCredential>;
