@@ -335,17 +335,80 @@ function isSafeDownloadUrl(url: string): boolean {
   }
 }
 
-// Track live SSE clients for authentic real-time online count
-const sseClients = new Set<express.Response>();
+// Track live visitors accurately across SSE + HTTP heartbeats
+interface VisitorPresence {
+  lastSeen: number;
+  sseSockets: Set<express.Response>;
+}
 
-function broadcastOnlineCount() {
-  const count = Math.max(1, sseClients.size);
+const VISITOR_TTL_MS = 45_000;
+const sseClients = new Map<express.Response, string>();
+const activeVisitors = new Map<string, VisitorPresence>();
+
+function pruneStaleVisitors() {
+  const now = Date.now();
+  for (const [visitorId, info] of activeVisitors.entries()) {
+    for (const sock of info.sseSockets) {
+      if (sock.writableEnded || sock.destroyed) {
+        info.sseSockets.delete(sock);
+        sseClients.delete(sock);
+      }
+    }
+    if (info.sseSockets.size === 0 && now - info.lastSeen > VISITOR_TTL_MS) {
+      activeVisitors.delete(visitorId);
+    }
+  }
+}
+
+function getAccurateOnlineCount(): number {
+  pruneStaleVisitors();
+  return Math.max(1, activeVisitors.size);
+}
+
+function touchVisitor(visitorId: string, res?: express.Response) {
+  const cleanId =
+    visitorId && visitorId.trim()
+      ? visitorId.trim().slice(0, 64)
+      : `anon_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  let entry = activeVisitors.get(cleanId);
+  if (!entry) {
+    entry = { lastSeen: Date.now(), sseSockets: new Set() };
+    activeVisitors.set(cleanId, entry);
+  } else {
+    entry.lastSeen = Date.now();
+  }
+  if (res) {
+    entry.sseSockets.add(res);
+    sseClients.set(res, cleanId);
+  }
+  return cleanId;
+}
+
+function removeVisitorSocket(res: express.Response) {
+  const visitorId = sseClients.get(res);
+  sseClients.delete(res);
+  if (!visitorId) return;
+  const entry = activeVisitors.get(visitorId);
+  if (!entry) return;
+  entry.sseSockets.delete(res);
+  entry.lastSeen = Date.now();
+  // Short grace window (8s) for page reloads before pruning if no heartbeat arrives
+  if (entry.sseSockets.size === 0) {
+    entry.lastSeen = Date.now() - (VISITOR_TTL_MS - 8_000);
+  }
+}
+
+let lastBroadcastCount = 0;
+function broadcastOnlineCount(force = false) {
+  const count = getAccurateOnlineCount();
+  if (!force && count === lastBroadcastCount) return;
+  lastBroadcastCount = count;
   const payload = `data: ${JSON.stringify({ online: count })}\n\n`;
-  for (const client of sseClients) {
+  for (const client of sseClients.keys()) {
     try {
       client.write(payload);
     } catch {
-      sseClients.delete(client);
+      removeVisitorSocket(client);
     }
   }
 }
@@ -506,30 +569,77 @@ async function startServer() {
   // Real-time online presence stream (SSE)
   app.get('/api/presence/stream', (req, res) => {
     res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
 
-    sseClients.add(res);
-    broadcastOnlineCount();
+    const rawVisitorId =
+      typeof req.query.visitorId === 'string' ? req.query.visitorId : '';
+    const visitorId = touchVisitor(rawVisitorId, res);
+
+    // Send immediate count to newly connected socket, and broadcast if changed
+    const currentCount = getAccurateOnlineCount();
+    try {
+      res.write(`data: ${JSON.stringify({ online: currentCount })}\n\n`);
+    } catch {
+      removeVisitorSocket(res);
+      return;
+    }
+    broadcastOnlineCount(false);
 
     const keepAlive = setInterval(() => {
       try {
+        touchVisitor(visitorId);
         res.write(': keepalive\n\n');
+        broadcastOnlineCount(false);
       } catch {
         clearInterval(keepAlive);
+        removeVisitorSocket(res);
+        broadcastOnlineCount(false);
       }
-    }, 20000);
+    }, 15000);
 
-    req.on('close', () => {
+    const cleanup = () => {
       clearInterval(keepAlive);
-      sseClients.delete(res);
-      broadcastOnlineCount();
-    });
+      removeVisitorSocket(res);
+      setTimeout(() => broadcastOnlineCount(false), 1500);
+    };
+
+    req.on('close', cleanup);
+    res.on('close', cleanup);
+    res.on('error', cleanup);
+  });
+
+  app.post('/api/presence/heartbeat', (req, res) => {
+    const rawVisitorId =
+      typeof req.body?.visitorId === 'string' ? req.body.visitorId : '';
+    if (rawVisitorId) {
+      touchVisitor(rawVisitorId);
+    }
+    const online = getAccurateOnlineCount();
+    broadcastOnlineCount(false);
+    res.json({ online });
+  });
+
+  app.post('/api/presence/leave', (req, res) => {
+    const rawVisitorId =
+      typeof req.body?.visitorId === 'string' ? req.body.visitorId : '';
+    if (rawVisitorId && activeVisitors.has(rawVisitorId)) {
+      const entry = activeVisitors.get(rawVisitorId);
+      if (entry) {
+        for (const sock of entry.sseSockets) {
+          sseClients.delete(sock);
+        }
+      }
+      activeVisitors.delete(rawVisitorId);
+      broadcastOnlineCount(false);
+    }
+    res.status(204).end();
   });
 
   app.get('/api/presence', (_req, res) => {
-    res.json({ online: Math.max(1, sseClients.size) });
+    res.json({ online: getAccurateOnlineCount() });
   });
 
   // Admin auth status

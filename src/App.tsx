@@ -24,6 +24,10 @@ import { RepoSyncModal } from './components/RepoSyncModal';
 import { UploadView } from './components/UploadView';
 import { getLocalApkFile } from './lib/idbFiles';
 import {
+  getSessionVisitorId,
+  startGlobalMqttPresence,
+} from './lib/presence';
+import {
   clearLocalPendingApps,
   deleteAppLocal,
   fetchStoreApkRelease,
@@ -112,19 +116,37 @@ export default function App() {
     };
   }, []);
 
-  // Real-time online presence: SSE when backend exists, BroadcastChannel when static on GitHub Pages
+  // Real-time online presence: SSE + heartbeat when backend exists, global MQTT-over-WSS when static on GitHub Pages / APK
   useEffect(() => {
     let cancelled = false;
     let eventSource: EventSource | null = null;
-    let channel: BroadcastChannel | null = null;
     let heartbeatTimer: number | null = null;
-    const tabId = Math.random().toString(36).slice(2);
-    const activeTabs = new Map<string, number>();
+    let stopGlobalPresence: (() => void) | null = null;
+    let leaveHandler: (() => void) | null = null;
+    const visitorId = getSessionVisitorId();
 
     isBackendAvailable().then((hasBackend) => {
       if (cancelled) return;
       if (hasBackend) {
-        eventSource = new EventSource('/api/presence/stream');
+        const sendHeartbeat = () => {
+          fetch('/api/presence/heartbeat', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ visitorId }),
+            cache: 'no-store',
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((data: { online?: number } | null) => {
+              if (!cancelled && typeof data?.online === 'number' && data.online > 0) {
+                setOnlineCount(data.online);
+              }
+            })
+            .catch(() => {});
+        };
+
+        eventSource = new EventSource(
+          `/api/presence/stream?visitorId=${encodeURIComponent(visitorId)}`
+        );
         eventSource.onmessage = (event) => {
           try {
             const parsed = JSON.parse(event.data);
@@ -135,31 +157,32 @@ export default function App() {
             // ignore malformed event
           }
         };
-      } else if (typeof BroadcastChannel !== 'undefined') {
-        channel = new BroadcastChannel('tapp_online_presence');
-        const syncCount = () => {
-          const now = Date.now();
-          activeTabs.set(tabId, now);
-          for (const [id, ts] of activeTabs.entries()) {
-            if (now - ts > 12000) activeTabs.delete(id);
+
+        sendHeartbeat();
+        heartbeatTimer = window.setInterval(sendHeartbeat, 20000);
+
+        leaveHandler = () => {
+          try {
+            if (navigator.sendBeacon) {
+              navigator.sendBeacon(
+                '/api/presence/leave',
+                new Blob([JSON.stringify({ visitorId })], {
+                  type: 'application/json',
+                })
+              );
+            }
+          } catch {
+            // ignore beacon errors
           }
-          setOnlineCount(Math.max(1, activeTabs.size));
         };
-        channel.onmessage = (ev) => {
-          if (ev.data?.type === 'ping' && ev.data?.id) {
-            activeTabs.set(ev.data.id, Date.now());
-            syncCount();
-          } else if (ev.data?.type === 'bye' && ev.data?.id) {
-            activeTabs.delete(ev.data.id);
-            syncCount();
+        window.addEventListener('pagehide', leaveHandler);
+        window.addEventListener('beforeunload', leaveHandler);
+      } else {
+        stopGlobalPresence = startGlobalMqttPresence(visitorId, (count) => {
+          if (!cancelled) {
+            setOnlineCount(count);
           }
-        };
-        const ping = () => {
-          channel?.postMessage({ type: 'ping', id: tabId });
-          syncCount();
-        };
-        ping();
-        heartbeatTimer = window.setInterval(ping, 4000);
+        });
       }
     });
 
@@ -167,10 +190,12 @@ export default function App() {
       cancelled = true;
       eventSource?.close();
       if (heartbeatTimer !== null) window.clearInterval(heartbeatTimer);
-      if (channel) {
-        channel.postMessage({ type: 'bye', id: tabId });
-        channel.close();
+      if (leaveHandler) {
+        window.removeEventListener('pagehide', leaveHandler);
+        window.removeEventListener('beforeunload', leaveHandler);
+        leaveHandler();
       }
+      stopGlobalPresence?.();
     };
   }, []);
 

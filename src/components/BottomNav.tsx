@@ -79,8 +79,8 @@ export const BottomNav: React.FC<BottomNavProps> = ({
         })}
       </div>
 
-      <div className="border-t border-slate-100/90 py-1.5 text-center select-none">
-        <span className="text-[11px] font-medium text-slate-600 opacity-60 tracking-wide">
+      <div className="border-t border-slate-100/80 py-1.5 text-center select-none">
+        <span className="inline-block text-[11px] font-medium text-slate-500 opacity-40 tracking-wide">
           Deside by Trường
         </span>
       </div>
