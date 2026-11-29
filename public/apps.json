@@ -1,1 +1,18 @@
-[]
+[
+  {
+    "id": "custom-mx1cmeg7",
+    "name": "Widget lịch",
+    "version": "v1.0.0",
+    "tag": "Miễn phí",
+    "category": "YOUTUBE TV",
+    "platform": "mobile",
+    "iconText": "WI",
+    "iconColor": "#16a34a",
+    "downloadUrl": "https://github.com/ahihibebe/Widget-li-ch-vi-t/releases/download/v10.10.0/Releases.apk",
+    "fileSize": "242kb",
+    "description": "Lịch giờ giá",
+    "downloads": 0,
+    "isCustom": true,
+    "createdAt": "2026-11-29T04:38:13.927Z"
+  }
+]
