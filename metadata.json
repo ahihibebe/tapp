@@ -1,0 +1,8 @@
+{
+  "name": "Kho TApp ",
+  "description": "Tappp Kho lưu trữ và tải xuống ứng dụng trực tiếp cho Mobile và Android TV từ GitHub và cộng đồng.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,448 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  CheckCircle2,
+  Loader2,
+  PackageSearch,
+  Plus,
+  Search,
+  X,
+} from 'lucide-react';
+import { AppDetailSheet } from './components/AppDetailSheet';
+import { BottomNav } from './components/BottomNav';
+import { CategoryCard } from './components/CategoryCard';
+import { UploadView } from './components/UploadView';
+import { DEFAULT_APPS } from './data/defaultApps';
+import {
+  deleteAppLocal,
+  incrementDownloadLocal,
+  isBackendAvailable,
+  loadAppsHybrid,
+} from './lib/storage';
+import type { AppItem, MainTab } from './types';
+
+interface CategoryGroup {
+  title: string;
+  apps: AppItem[];
+}
+
+export default function App() {
+  const [apps, setApps] = useState<AppItem[]>(DEFAULT_APPS);
+  const [loading, setLoading] = useState(true);
+  const [isStaticMode, setIsStaticMode] = useState(false);
+  const [activeTab, setActiveTab] = useState<MainTab>('home');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedApp, setSelectedApp] = useState<AppItem | null>(null);
+  const [onlineCount, setOnlineCount] = useState<number>(1);
+  const [toastMsg, setToastMsg] = useState<string>('');
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+  };
+
+  useEffect(() => {
+    if (!toastMsg) return;
+    const timer = window.setTimeout(() => setToastMsg(''), 2600);
+    return () => window.clearTimeout(timer);
+  }, [toastMsg]);
+
+  // Fetch apps from backend or static ./apps.json + localStorage
+  useEffect(() => {
+    let active = true;
+    loadAppsHybrid()
+      .then((result) => {
+        if (active) {
+          setApps(result.apps);
+          setIsStaticMode(result.isStaticMode);
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Real-time online presence: SSE when backend exists, BroadcastChannel when static on GitHub Pages
+  useEffect(() => {
+    let cancelled = false;
+    let eventSource: EventSource | null = null;
+    let channel: BroadcastChannel | null = null;
+    let heartbeatTimer: number | null = null;
+    const tabId = Math.random().toString(36).slice(2);
+    const activeTabs = new Map<string, number>();
+
+    isBackendAvailable().then((hasBackend) => {
+      if (cancelled) return;
+      if (hasBackend) {
+        eventSource = new EventSource('/api/presence/stream');
+        eventSource.onmessage = (event) => {
+          try {
+            const parsed = JSON.parse(event.data);
+            if (typeof parsed.online === 'number' && parsed.online > 0) {
+              setOnlineCount(parsed.online);
+            }
+          } catch {
+            // ignore malformed event
+          }
+        };
+      } else if (typeof BroadcastChannel !== 'undefined') {
+        channel = new BroadcastChannel('tapp_online_presence');
+        const syncCount = () => {
+          const now = Date.now();
+          activeTabs.set(tabId, now);
+          for (const [id, ts] of activeTabs.entries()) {
+            if (now - ts > 12000) activeTabs.delete(id);
+          }
+          setOnlineCount(Math.max(1, activeTabs.size));
+        };
+        channel.onmessage = (ev) => {
+          if (ev.data?.type === 'ping' && ev.data?.id) {
+            activeTabs.set(ev.data.id, Date.now());
+            syncCount();
+          } else if (ev.data?.type === 'bye' && ev.data?.id) {
+            activeTabs.delete(ev.data.id);
+            syncCount();
+          }
+        };
+        const ping = () => {
+          channel?.postMessage({ type: 'ping', id: tabId });
+          syncCount();
+        };
+        ping();
+        heartbeatTimer = window.setInterval(ping, 4000);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      eventSource?.close();
+      if (heartbeatTimer !== null) window.clearInterval(heartbeatTimer);
+      if (channel) {
+        channel.postMessage({ type: 'bye', id: tabId });
+        channel.close();
+      }
+    };
+  }, []);
+
+  const counts = useMemo(() => {
+    return {
+      all: apps.length,
+      mobile: apps.filter((a) => a.platform === 'mobile' || a.platform === 'both').length,
+      tv: apps.filter((a) => a.platform === 'tv' || a.platform === 'both').length,
+      custom: apps.filter((a) => a.isCustom).length,
+    };
+  }, [apps]);
+
+  const existingCategories = useMemo(() => {
+    return Array.from(new Set(apps.map((a) => a.category)));
+  }, [apps]);
+
+  const customApps = useMemo(() => {
+    return apps.filter((a) => a.isCustom);
+  }, [apps]);
+
+  const filteredApps = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return apps.filter((app) => {
+      if (activeTab === 'mobile' && app.platform === 'tv') return false;
+      if (activeTab === 'tv' && app.platform === 'mobile') return false;
+      if (!q) return true;
+      return (
+        app.name.toLowerCase().includes(q) ||
+        app.category.toLowerCase().includes(q) ||
+        (app.description || '').toLowerCase().includes(q) ||
+        (app.githubRepo || '').toLowerCase().includes(q)
+      );
+    });
+  }, [apps, activeTab, searchQuery]);
+
+  const featuredApp = useMemo(() => {
+    if (activeTab !== 'home' || searchQuery.trim()) return null;
+    return (
+      apps.find((a) => a.featured) ||
+      apps.find((a) => a.isCustom) ||
+      null
+    );
+  }, [apps, activeTab, searchQuery]);
+
+  const groupedCategories = useMemo<CategoryGroup[]>(() => {
+    const map = new Map<string, AppItem[]>();
+    for (const app of filteredApps) {
+      // Keep featured app in standalone top card on home when not searching
+      if (featuredApp && app.id === featuredApp.id) continue;
+      const list = map.get(app.category) || [];
+      list.push(app);
+      map.set(app.category, list);
+    }
+    return Array.from(map.entries()).map(([title, list]) => ({
+      title,
+      apps: list,
+    }));
+  }, [filteredApps, featuredApp]);
+
+  const handleDirectDownload = (app: AppItem) => {
+    const nextDownloads = (app.downloads || 0) + 1;
+    setApps((prev) =>
+      prev.map((item) =>
+        item.id === app.id ? { ...item, downloads: nextDownloads } : item
+      )
+    );
+    if (selectedApp?.id === app.id) {
+      setSelectedApp((prev) =>
+        prev ? { ...prev, downloads: nextDownloads } : null
+      );
+    }
+
+    if (isStaticMode) {
+      incrementDownloadLocal(app.id, nextDownloads);
+    } else {
+      fetch(`/api/apps/${encodeURIComponent(app.id)}/download`, {
+        method: 'POST',
+      }).catch(() => {});
+    }
+
+    // Trigger direct download via anchor without window.open
+    const link = document.createElement('a');
+    link.href = app.downloadUrl;
+    if (app.downloadUrl.startsWith('/') || app.downloadUrl.startsWith('blob:')) {
+      link.setAttribute('download', `${app.name}.apk`);
+    } else {
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+    }
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+
+    showToast(`Đang tải xuống ${app.name}`);
+  };
+
+  const handleCopyLink = async (app: AppItem) => {
+    const fullUrl = app.downloadUrl.startsWith('/')
+      ? `${window.location.origin}${app.downloadUrl}`
+      : app.downloadUrl;
+    try {
+      await navigator.clipboard.writeText(fullUrl);
+      showToast(`Đã sao chép liên kết ${app.name}`);
+    } catch {
+      showToast('Không thể sao chép tự động');
+    }
+  };
+
+  const handleDeleteApp = async (app: AppItem) => {
+    if (isStaticMode) {
+      deleteAppLocal(app.id);
+      setApps((prev) => prev.filter((item) => item.id !== app.id));
+      if (selectedApp?.id === app.id) setSelectedApp(null);
+      showToast(`Đã xóa ${app.name}`);
+      return;
+    }
+
+    try {
+      const res = await fetch(`/api/apps/${encodeURIComponent(app.id)}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) throw new Error('Delete failed');
+      setApps((prev) => prev.filter((item) => item.id !== app.id));
+      if (selectedApp?.id === app.id) setSelectedApp(null);
+      showToast(`Đã xóa ${app.name}`);
+    } catch {
+      showToast('Không thể xóa ứng dụng');
+    }
+  };
+
+  const handleAppCreated = (newApp: AppItem) => {
+    setApps((prev) => [newApp, ...prev]);
+    showToast(`Đã thêm ${newApp.name}`);
+  };
+
+  const getTabHeading = () => {
+    if (activeTab === 'mobile') return 'Ứng dụng Mobile';
+    if (activeTab === 'tv') return 'Ứng dụng Android TV';
+    if (activeTab === 'upload') return 'Tải lên & GitHub';
+    return 'TApp';
+  };
+
+  return (
+    <div className="min-h-screen bg-[#f1f5f9] text-slate-900 pb-24">
+      {/* Compact Sticky Top Bar */}
+      <header className="sticky top-0 z-30 h-14 bg-white/95 backdrop-blur-md border-b border-slate-200/90">
+        <div className="max-w-6xl mx-auto h-full px-4 flex items-center justify-between gap-4">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('home');
+              setSearchQuery('');
+            }}
+            className="text-base sm:text-lg font-extrabold tracking-tight text-[#0d47a1] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-lg"
+          >
+            TApp
+          </button>
+
+          {activeTab !== 'upload' ? (
+            <div className="relative flex-1 max-w-md">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Tìm ứng dụng, phiên bản..."
+                aria-label="Tìm kiếm ứng dụng"
+                className="w-full h-9 pl-9 pr-8 rounded-xl bg-slate-100 hover:bg-slate-200/70 focus:bg-white border border-transparent focus:border-blue-600 text-sm text-slate-900 placeholder:text-slate-500 focus:outline-none transition-colors"
+              />
+              {searchQuery ? (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Xóa tìm kiếm"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 flex items-center justify-center rounded-full text-slate-400 hover:text-slate-700"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              ) : null}
+            </div>
+          ) : (
+            <div className="flex-1" />
+          )}
+
+          <button
+            type="button"
+            onClick={() =>
+              setActiveTab(activeTab === 'upload' ? 'home' : 'upload')
+            }
+            className="hidden sm:inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[#0d47a1] hover:bg-[#1565c0] text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+          >
+            <Plus className="w-4 h-4" />
+            <span>
+              {activeTab === 'upload' ? 'Về trang chủ' : 'Tải lên APK'}
+            </span>
+          </button>
+        </div>
+      </header>
+
+      {/* Toast feedback */}
+      {toastMsg ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-16 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-2.5 rounded-full shadow-lg flex items-center gap-2 whitespace-nowrap"
+        >
+          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span>{toastMsg}</span>
+        </div>
+      ) : null}
+
+      {/* Main Content */}
+      <main className="max-w-6xl mx-auto px-3 sm:px-5 pt-4 sm:pt-6 space-y-5">
+        {/* Contextual Section Title for Mobile / TV tabs */}
+        {activeTab === 'mobile' || activeTab === 'tv' ? (
+          <div className="flex items-center justify-between gap-3 px-1">
+            <div>
+              <h1 className="text-lg sm:text-xl font-bold text-slate-900">
+                {getTabHeading()}
+              </h1>
+              <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                {filteredApps.length} ứng dụng sẵn sàng tải về trực tiếp
+              </p>
+            </div>
+          </div>
+        ) : null}
+
+        {activeTab === 'upload' ? (
+          <UploadView
+            existingCategories={existingCategories}
+            customApps={customApps}
+            allApps={apps}
+            isStaticMode={isStaticMode}
+            onAppCreated={handleAppCreated}
+            onDeleteApp={handleDeleteApp}
+            onDownloadApp={handleDirectDownload}
+          />
+        ) : loading ? (
+          <div className="py-20 flex flex-col items-center justify-center gap-3 text-slate-500">
+            <Loader2 className="w-7 h-7 animate-spin text-[#0d47a1]" />
+            <span className="text-sm font-medium">Đang tải kho ứng dụng...</span>
+          </div>
+        ) : filteredApps.length === 0 ? (
+          <div className="rounded-2xl bg-white border border-slate-200 p-10 text-center">
+            <PackageSearch className="w-10 h-10 text-slate-300 mx-auto mb-2.5" />
+            <p className="text-sm font-semibold text-slate-800">
+              Không tìm thấy ứng dụng phù hợp
+            </p>
+            <p className="text-xs text-slate-500 mt-1">
+              Thử từ khóa khác hoặc tự tải lên tệp APK mới trong mục Tải lên.
+            </p>
+            {searchQuery ? (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
+              >
+                Xóa bộ lọc
+              </button>
+            ) : null}
+          </div>
+        ) : (
+          <div className="space-y-5">
+            {/* Standalone Featured Top Card (matches screenshot top row) */}
+            {featuredApp ? (
+              <CategoryCard
+                title="ĐỀ XUẤT"
+                apps={[featuredApp]}
+                onDownload={handleDirectDownload}
+                onSelectApp={setSelectedApp}
+                onCopyLink={handleCopyLink}
+                showPlatformText={true}
+                standalone={true}
+              />
+            ) : null}
+
+            {/* Categorized App Cards Grid */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
+              {groupedCategories.map((group) => (
+                <CategoryCard
+                  key={group.title}
+                  title={group.title}
+                  apps={group.apps}
+                  onDownload={handleDirectDownload}
+                  onSelectApp={setSelectedApp}
+                  onCopyLink={handleCopyLink}
+                  showPlatformText={activeTab === 'home'}
+                />
+              ))}
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Live Online Counter Pill (matches screenshot bottom-right above nav bar) */}
+      <div
+        className="fixed bottom-[74px] right-4 z-30 bg-[#16a34a] text-white px-3.5 py-1.5 rounded-full shadow-md flex items-center gap-2 text-xs font-bold tabular-nums select-none"
+        aria-label={`${onlineCount} người đang trực tuyến`}
+      >
+        <span
+          className="w-2 h-2 rounded-full bg-emerald-200 animate-pulse"
+          aria-hidden="true"
+        />
+        <span>{onlineCount} online</span>
+      </div>
+
+      {/* Bottom Tab Bar (Trang chủ, Mobile, Android TV, Tải lên) */}
+      <BottomNav
+        activeTab={activeTab}
+        onChangeTab={setActiveTab}
+        counts={counts}
+      />
+
+      {/* App Detail Modal / Bottom Sheet */}
+      <AppDetailSheet
+        app={selectedApp}
+        onClose={() => setSelectedApp(null)}
+        onDownload={handleDirectDownload}
+        onCopyLink={handleCopyLink}
+        onDelete={handleDeleteApp}
+      />
+    </div>
+  );
+}

@@ -1,0 +1,380 @@
+import express from 'express';
+import fs from 'fs';
+import path from 'path';
+import crypto from 'crypto';
+import { createServer as createViteServer } from 'vite';
+import { DEFAULT_APPS } from './src/data/defaultApps';
+import type { AppItem } from './src/types';
+
+const PORT = 3000;
+const DATA_DIR = path.resolve(process.cwd(), 'data');
+const APPS_FILE = path.join(DATA_DIR, 'apps.json');
+const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
+
+function ensureDirs() {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  if (!fs.existsSync(UPLOADS_DIR)) {
+    fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+  }
+}
+
+function readApps(): AppItem[] {
+  ensureDirs();
+  if (!fs.existsSync(APPS_FILE)) {
+    fs.writeFileSync(APPS_FILE, JSON.stringify(DEFAULT_APPS, null, 2), 'utf-8');
+    return [...DEFAULT_APPS];
+  }
+  try {
+    const raw = fs.readFileSync(APPS_FILE, 'utf-8');
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return parsed;
+    }
+  } catch {
+    // Re-seed if corrupted
+  }
+  fs.writeFileSync(APPS_FILE, JSON.stringify(DEFAULT_APPS, null, 2), 'utf-8');
+  return [...DEFAULT_APPS];
+}
+
+function writeApps(apps: AppItem[]) {
+  ensureDirs();
+  fs.writeFileSync(APPS_FILE, JSON.stringify(apps, null, 2), 'utf-8');
+}
+
+function sanitizeFileName(name: string): string {
+  const base = path.basename(name).replace(/[^a-zA-Z0-9._-]/g, '_');
+  return base || `app_${Date.now()}.apk`;
+}
+
+function formatBytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return '0 MB';
+  const mb = bytes / (1024 * 1024);
+  if (mb >= 1) return `${mb.toFixed(1)} MB`;
+  const kb = bytes / 1024;
+  return `${kb.toFixed(0)} KB`;
+}
+
+function isSafeDownloadUrl(url: string): boolean {
+  if (url.startsWith('/api/files/')) return true;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+// Track live SSE clients for authentic real-time online count
+const sseClients = new Set<express.Response>();
+
+function broadcastOnlineCount() {
+  const count = Math.max(1, sseClients.size);
+  const payload = `data: ${JSON.stringify({ online: count })}\n\n`;
+  for (const client of sseClients) {
+    try {
+      client.write(payload);
+    } catch {
+      sseClients.delete(client);
+    }
+  }
+}
+
+async function startServer() {
+  ensureDirs();
+  // Seed apps.json if missing
+  readApps();
+
+  const app = express();
+
+  app.use(express.json({ limit: '5mb' }));
+
+  // Real-time online presence stream (SSE)
+  app.get('/api/presence/stream', (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    sseClients.add(res);
+    broadcastOnlineCount();
+
+    const keepAlive = setInterval(() => {
+      try {
+        res.write(': keepalive\n\n');
+      } catch {
+        clearInterval(keepAlive);
+      }
+    }, 20000);
+
+    req.on('close', () => {
+      clearInterval(keepAlive);
+      sseClients.delete(res);
+      broadcastOnlineCount();
+    });
+  });
+
+  app.get('/api/presence', (_req, res) => {
+    res.json({ online: Math.max(1, sseClients.size) });
+  });
+
+  // Get all apps
+  app.get('/api/apps', (_req, res) => {
+    const apps = readApps();
+    res.json({ apps });
+  });
+
+  // Upload raw APK/file binary
+  app.post(
+    '/api/upload-file',
+    express.raw({ type: '*/*', limit: '150mb' }),
+    (req, res) => {
+      try {
+        const headerName = req.headers['x-file-name'];
+        const decodedName =
+          typeof headerName === 'string' ? decodeURIComponent(headerName) : 'app.apk';
+        const safeOriginal = sanitizeFileName(decodedName);
+        const uniquePrefix = crypto.randomBytes(4).toString('hex');
+        const storedName = `${uniquePrefix}_${safeOriginal}`;
+        const targetPath = path.join(UPLOADS_DIR, storedName);
+
+        const bodyBuffer = Buffer.isBuffer(req.body)
+          ? req.body
+          : Buffer.from(req.body || '');
+
+        if (bodyBuffer.length === 0) {
+          res.status(400).json({ error: 'Tệp tải lên rỗng.' });
+          return;
+        }
+
+        fs.writeFileSync(targetPath, bodyBuffer);
+
+        res.json({
+          fileName: safeOriginal,
+          storedName,
+          fileSize: formatBytes(bodyBuffer.length),
+          downloadUrl: `/api/files/${encodeURIComponent(storedName)}`,
+        });
+      } catch (err) {
+        console.error('Upload error:', err);
+        res.status(500).json({ error: 'Không thể lưu tệp tải lên.' });
+      }
+    }
+  );
+
+  // Direct file download route
+  app.get('/api/files/:filename', (req, res) => {
+    const requested = path.basename(req.params.filename);
+    const fullPath = path.join(UPLOADS_DIR, requested);
+
+    if (!fullPath.startsWith(UPLOADS_DIR) || !fs.existsSync(fullPath)) {
+      res.status(404).json({ error: 'Không tìm thấy tệp ứng dụng.' });
+      return;
+    }
+
+    // Strip the 8-char random prefix + underscore for clean download filename
+    const cleanDownloadName = requested.replace(/^[a-f0-9]{8}_/, '');
+    res.download(fullPath, cleanDownloadName);
+  });
+
+  // Add a new app (from upload or GitHub/direct URL)
+  app.post('/api/apps', (req, res) => {
+    const body = req.body || {};
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    const version = typeof body.version === 'string' ? body.version.trim() : 'v1.0.0';
+    const category =
+      typeof body.category === 'string' && body.category.trim()
+        ? body.category.trim().toUpperCase()
+        : 'ỨNG DỤNG TỰ TẢI LÊN';
+    const platform =
+      body.platform === 'mobile' || body.platform === 'tv' || body.platform === 'both'
+        ? body.platform
+        : 'both';
+    const tag =
+      body.tag === 'Miễn phí' || body.tag === 'MOD' || body.tag === 'Open Source'
+        ? body.tag
+        : 'Miễn phí';
+    const downloadUrl = typeof body.downloadUrl === 'string' ? body.downloadUrl.trim() : '';
+    const iconColor =
+      typeof body.iconColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(body.iconColor)
+        ? body.iconColor
+        : '#16a34a';
+    const iconTextRaw =
+      typeof body.iconText === 'string' && body.iconText.trim()
+        ? body.iconText.trim()
+        : name.slice(0, 2);
+    const iconText = iconTextRaw.slice(0, 2).toUpperCase();
+    const githubRepo = typeof body.githubRepo === 'string' ? body.githubRepo.trim() : undefined;
+    const fileSize = typeof body.fileSize === 'string' ? body.fileSize.trim() : undefined;
+    const description =
+      typeof body.description === 'string' ? body.description.trim() : undefined;
+
+    if (!name) {
+      res.status(400).json({ error: 'Vui lòng nhập tên ứng dụng.' });
+      return;
+    }
+    if (!downloadUrl || !isSafeDownloadUrl(downloadUrl)) {
+      res.status(400).json({ error: 'Liên kết tải xuống không hợp lệ.' });
+      return;
+    }
+
+    const newApp: AppItem = {
+      id: `custom-${crypto.randomBytes(5).toString('hex')}`,
+      name,
+      version: version.startsWith('v') ? version : `v${version}`,
+      tag,
+      category,
+      platform,
+      iconText,
+      iconColor,
+      downloadUrl,
+      githubRepo,
+      fileSize: fileSize || 'APK',
+      description:
+        description || 'Ứng dụng được người dùng tải lên trực tiếp vào kho lưu trữ.',
+      downloads: 0,
+      isCustom: true,
+      createdAt: new Date().toISOString(),
+    };
+
+    const apps = readApps();
+    apps.unshift(newApp);
+    writeApps(apps);
+
+    res.status(201).json({ app: newApp });
+  });
+
+  // Track download count
+  app.post('/api/apps/:id/download', (req, res) => {
+    const { id } = req.params;
+    const apps = readApps();
+    const index = apps.findIndex((a) => a.id === id);
+    if (index === -1) {
+      res.status(404).json({ error: 'Không tìm thấy ứng dụng.' });
+      return;
+    }
+    apps[index].downloads = (apps[index].downloads || 0) + 1;
+    writeApps(apps);
+    res.json({ downloads: apps[index].downloads });
+  });
+
+  // Delete custom uploaded app
+  app.delete('/api/apps/:id', (req, res) => {
+    const { id } = req.params;
+    const apps = readApps();
+    const target = apps.find((a) => a.id === id);
+    if (!target) {
+      res.status(404).json({ error: 'Không tìm thấy ứng dụng.' });
+      return;
+    }
+
+    // Remove local uploaded file if present
+    if (target.downloadUrl.startsWith('/api/files/')) {
+      const filePart = decodeURIComponent(target.downloadUrl.replace('/api/files/', ''));
+      const safePath = path.join(UPLOADS_DIR, path.basename(filePart));
+      if (safePath.startsWith(UPLOADS_DIR) && fs.existsSync(safePath)) {
+        try {
+          fs.unlinkSync(safePath);
+        } catch {
+          // ignore cleanup error
+        }
+      }
+    }
+
+    const next = apps.filter((a) => a.id !== id);
+    writeApps(next);
+    res.json({ success: true });
+  });
+
+  // GitHub Releases fetcher proxy for importing from GitHub repos
+  app.get('/api/github-release', async (req, res) => {
+    const rawRepo = typeof req.query.repo === 'string' ? req.query.repo.trim() : '';
+    const cleaned = rawRepo
+      .replace(/^https?:\/\/github\.com\//i, '')
+      .replace(/\/+$/, '')
+      .split('/')
+      .slice(0, 2)
+      .join('/');
+
+    if (!/^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/.test(cleaned)) {
+      res.status(400).json({ error: 'Định dạng repo phải là owner/repo (VD: yuliskov/SmartTube).' });
+      return;
+    }
+
+    try {
+      const ghRes = await fetch(
+        `https://api.github.com/repos/${cleaned}/releases/latest`,
+        {
+          headers: {
+            Accept: 'application/vnd.github+json',
+            'User-Agent': 'KhoAppGitHub-WebStore',
+          },
+        }
+      );
+
+      if (!ghRes.ok) {
+        res.status(ghRes.status).json({
+          error:
+            ghRes.status === 404
+              ? 'Không tìm thấy bản phát hành (Release) nào trên GitHub repo này.'
+              : 'GitHub API tạm thời từ chối hoặc quá giới hạn truy cập.',
+        });
+        return;
+      }
+
+      const data = (await ghRes.json()) as {
+        tag_name?: string;
+        name?: string;
+        published_at?: string;
+        body?: string;
+        assets?: Array<{
+          name: string;
+          size: number;
+          browser_download_url: string;
+          content_type: string;
+        }>;
+      };
+
+      const assets = (data.assets || []).map((asset) => ({
+        name: asset.name,
+        size: asset.size,
+        downloadUrl: asset.browser_download_url,
+        contentType: asset.content_type,
+      }));
+
+      res.json({
+        repo: cleaned,
+        tagName: data.tag_name || 'v1.0.0',
+        name: data.name || cleaned.split('/')[1],
+        publishedAt: data.published_at || new Date().toISOString(),
+        body: (data.body || '').slice(0, 400),
+        assets,
+      });
+    } catch (err) {
+      console.error('GitHub proxy error:', err);
+      res.status(502).json({ error: 'Lỗi kết nối tới GitHub API.' });
+    }
+  });
+
+  if (process.env.NODE_ENV !== 'production') {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Kho App GitHub server listening on http://localhost:${PORT}`);
+  });
+}
+
+startServer();
