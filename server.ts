@@ -841,6 +841,9 @@ async function startServer() {
       return;
     }
 
+    if (requested.toLowerCase().endsWith('.apk')) {
+      res.type('application/vnd.android.package-archive');
+    }
     res.download(fullPath, requested);
   });
 
@@ -849,6 +852,9 @@ async function startServer() {
     const requested = path.basename(req.params.filename);
     const apkPath = path.resolve(APK_DIR, requested);
     if (apkPath.startsWith(APK_DIR + path.sep) && fs.existsSync(apkPath)) {
+      if (requested.toLowerCase().endsWith('.apk')) {
+        res.type('application/vnd.android.package-archive');
+      }
       res.download(apkPath, requested);
       return;
     }

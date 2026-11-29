@@ -12,7 +12,6 @@ import {
   Search,
   Shield,
   ShieldCheck,
-  Smartphone,
   X,
 } from 'lucide-react';
 import { AdminAuthModal } from './components/AdminAuthModal';
@@ -267,9 +266,13 @@ export default function App() {
       } catch {
         // Proceed with direct download attempt
       }
+      const cleanName = app.name.replace(/[^\w.\-]+/g, '_');
+      const downloadName = cleanName.toLowerCase().endsWith('.apk')
+        ? cleanName
+        : `${cleanName}.apk`;
       const link = document.createElement('a');
       link.href = url;
-      link.setAttribute('download', '');
+      link.setAttribute('download', downloadName);
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -290,10 +293,23 @@ export default function App() {
         return;
       }
     } else {
+      const lowerUrl = url.toLowerCase();
+      const isDirectApk =
+        lowerUrl.includes('.apk') || lowerUrl.includes('/releases/download/');
       const link = document.createElement('a');
       link.href = url;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
+      if (isDirectApk) {
+        const cleanName = app.name.replace(/[^\w.\-]+/g, '_');
+        link.setAttribute(
+          'download',
+          cleanName.toLowerCase().endsWith('.apk')
+            ? cleanName
+            : `${cleanName}.apk`
+        );
+      } else {
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+      }
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -453,9 +469,14 @@ export default function App() {
               setActiveTab('home');
               setSearchQuery('');
             }}
-            className="text-base sm:text-lg font-extrabold tracking-tight text-[#0d47a1] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-lg"
+            className="inline-flex items-center gap-2 text-base sm:text-lg font-extrabold tracking-tight text-[#0d47a1] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-lg"
           >
-            TApp
+            <img
+              src="./icon.svg"
+              alt="TApp icon"
+              className="w-7 h-7 rounded-lg shadow-xs shrink-0"
+            />
+            <span>TApp</span>
           </button>
 
           {activeTab !== 'upload' && activeTab !== 'contact' ? (
@@ -598,9 +619,11 @@ export default function App() {
           <section className="rounded-2xl bg-white border border-slate-200/90 shadow-xs overflow-hidden">
             <div className="px-4 py-3.5 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-[#0d47a1] to-[#1976d2] text-white flex items-center justify-center shrink-0 shadow-xs">
-                  <Smartphone className="w-5 h-5" />
-                </div>
+                <img
+                  src="./icon.svg"
+                  alt="TApp Android APK"
+                  className="w-11 h-11 rounded-xl shrink-0 shadow-xs"
+                />
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <h2 className="font-bold text-sm sm:text-[15px] text-slate-900 truncate">
