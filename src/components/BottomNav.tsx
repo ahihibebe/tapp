@@ -6,6 +6,7 @@ interface BottomNavProps {
   activeTab: MainTab;
   onChangeTab: (tab: MainTab) => void;
   isAdmin: boolean;
+  onlineCount: number;
   counts: {
     all: number;
     mobile: number;
@@ -18,6 +19,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
   activeTab,
   onChangeTab,
   isAdmin,
+  onlineCount,
   counts,
 }) => {
   const allItems: Array<{
@@ -79,9 +81,19 @@ export const BottomNav: React.FC<BottomNavProps> = ({
         })}
       </div>
 
-      <div className="border-t border-slate-100/80 py-1.5 text-center select-none">
+      <div className="relative border-t border-slate-100/80 py-1.5 px-3 text-center select-none">
         <span className="inline-block text-[11px] font-medium text-slate-500 opacity-40 tracking-wide">
           Deside by Trường
+        </span>
+        <span
+          className="absolute right-2.5 top-1/2 -translate-y-1/2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200/80 text-emerald-700 text-[10px] font-semibold tabular-nums"
+          aria-label={`${onlineCount} người đang trực tuyến`}
+        >
+          <span
+            className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0"
+            aria-hidden="true"
+          />
+          <span>{onlineCount} online</span>
         </span>
       </div>
     </nav>

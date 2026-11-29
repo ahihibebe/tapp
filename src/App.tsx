@@ -484,7 +484,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#f1f5f9] text-slate-900 pb-32">
+    <div className="min-h-screen bg-[#f1f5f9] text-slate-900 pb-28">
       {/* Compact Sticky Top Bar */}
       <header className="sticky top-0 z-30 h-14 bg-white/95 backdrop-blur-md border-b border-slate-200/90">
         <div className="max-w-6xl mx-auto h-full px-4 flex items-center justify-between gap-4">
@@ -807,18 +807,6 @@ export default function App() {
         )}
       </main>
 
-      {/* Live Online Counter Pill */}
-      <div
-        className="fixed bottom-[96px] right-4 z-30 bg-[#16a34a] text-white px-3.5 py-1.5 rounded-full shadow-md flex items-center gap-2 text-xs font-bold tabular-nums select-none"
-        aria-label={`${onlineCount} người đang trực tuyến`}
-      >
-        <span
-          className="w-2 h-2 rounded-full bg-emerald-200 animate-pulse"
-          aria-hidden="true"
-        />
-        <span>{onlineCount} online</span>
-      </div>
-
       {/* Bottom Tab Bar */}
       <BottomNav
         activeTab={activeTab}
@@ -830,6 +818,7 @@ export default function App() {
           setActiveTab(tab);
         }}
         isAdmin={isAdmin}
+        onlineCount={onlineCount}
         counts={counts}
       />
 
