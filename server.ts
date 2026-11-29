@@ -11,6 +11,7 @@ const PORT = 3000;
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const APPS_FILE = path.join(DATA_DIR, 'apps.json');
 const PUBLIC_APPS_FILE = path.resolve(process.cwd(), 'public', 'apps.json');
+const ROOT_APPS_FILE = path.resolve(process.cwd(), 'apps.json');
 const ADMIN_FILE = path.resolve(process.cwd(), 'public', 'admin.json');
 const ROOT_ADMIN_FILE = path.resolve(process.cwd(), 'admin.json');
 const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
@@ -42,23 +43,53 @@ function ensureDirs() {
   }
 }
 
-function readApps(): AppItem[] {
-  ensureDirs();
-  if (!fs.existsSync(APPS_FILE)) {
-    fs.writeFileSync(APPS_FILE, JSON.stringify(DEFAULT_APPS, null, 2), 'utf-8');
-    return [...DEFAULT_APPS];
-  }
+function tryReadAppsFile(filePath: string): AppItem[] | null {
+  if (!fs.existsSync(filePath)) return null;
   try {
-    const raw = fs.readFileSync(APPS_FILE, 'utf-8');
+    const raw = fs.readFileSync(filePath, 'utf-8');
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
-      return parsed;
+      return parsed as AppItem[];
     }
   } catch {
-    // Re-seed if corrupted
+    // ignore malformed JSON
   }
-  fs.writeFileSync(APPS_FILE, JSON.stringify(DEFAULT_APPS, null, 2), 'utf-8');
-  return [...DEFAULT_APPS];
+  return null;
+}
+
+function readApps(): AppItem[] {
+  ensureDirs();
+  const dataApps = tryReadAppsFile(APPS_FILE);
+  const publicApps = tryReadAppsFile(PUBLIC_APPS_FILE);
+  const rootApps = tryReadAppsFile(ROOT_APPS_FILE);
+
+  // Prefer public/apps.json if data/apps.json doesn't exist yet or public/apps.json was updated externally
+  if (publicApps !== null) {
+    const dataMtime = fs.existsSync(APPS_FILE)
+      ? fs.statSync(APPS_FILE).mtimeMs
+      : 0;
+    const publicMtime = fs.statSync(PUBLIC_APPS_FILE).mtimeMs;
+    if (
+      dataApps === null ||
+      publicMtime > dataMtime + 50 ||
+      (dataApps.length === 0 && publicApps.length > 0)
+    ) {
+      fs.writeFileSync(APPS_FILE, JSON.stringify(publicApps, null, 2), 'utf-8');
+      return publicApps;
+    }
+  }
+
+  if (dataApps !== null) {
+    if (dataApps.length === 0 && rootApps && rootApps.length > 0) {
+      writeApps(rootApps);
+      return rootApps;
+    }
+    return dataApps;
+  }
+
+  const seed = rootApps || [...DEFAULT_APPS];
+  writeApps(seed);
+  return seed;
 }
 
 function writeApps(apps: AppItem[]) {
@@ -78,6 +109,21 @@ interface GitHubSyncResult {
   error?: string;
 }
 
+const DEFAULT_GITHUB_REPO = 'ahihibebe/tapp';
+
+function getGitHubTargetRepo(): string {
+  const repo =
+    typeof process.env.GITHUB_REPO === 'string' && process.env.GITHUB_REPO.trim()
+      ? process.env.GITHUB_REPO.trim()
+      : DEFAULT_GITHUB_REPO;
+  const branch =
+    typeof process.env.GITHUB_BRANCH === 'string' &&
+    process.env.GITHUB_BRANCH.trim()
+      ? process.env.GITHUB_BRANCH.trim()
+      : 'main';
+  return `${repo}#${branch}`;
+}
+
 function getGitHubSyncConfig(): {
   token: string;
   repo: string;
@@ -87,19 +133,54 @@ function getGitHubSyncConfig(): {
     typeof process.env.GITHUB_TOKEN === 'string'
       ? process.env.GITHUB_TOKEN.trim()
       : '';
-  const repo =
-    typeof process.env.GITHUB_REPO === 'string' && process.env.GITHUB_REPO.trim()
-      ? process.env.GITHUB_REPO.trim()
-      : '';
-  const branch =
-    typeof process.env.GITHUB_BRANCH === 'string' &&
-    process.env.GITHUB_BRANCH.trim()
-      ? process.env.GITHUB_BRANCH.trim()
-      : 'main';
+  const [repo, branch] = getGitHubTargetRepo().split('#');
   if (!token || !/^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/.test(repo)) {
     return null;
   }
-  return { token, repo, branch };
+  return { token, repo, branch: branch || 'main' };
+}
+
+async function hydrateAppsFromGitHubOnBoot(): Promise<void> {
+  const current = readApps();
+  if (current.length > 0) return;
+  const [repo, branch] = getGitHubTargetRepo().split('#');
+  if (!/^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/.test(repo)) return;
+
+  const cfg = getGitHubSyncConfig();
+  try {
+    if (cfg) {
+      const apiRes = await fetch(
+        `https://api.github.com/repos/${cfg.repo}/contents/public/apps.json?ref=${encodeURIComponent(cfg.branch)}`,
+        {
+          headers: {
+            Authorization: `Bearer ${cfg.token}`,
+            Accept: 'application/vnd.github.raw+json',
+            'User-Agent': 'TApp-Repo-Sync',
+          },
+        }
+      );
+      if (apiRes.ok) {
+        const parsed = await apiRes.json();
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          writeApps(parsed as AppItem[]);
+          return;
+        }
+      }
+    }
+
+    const rawRes = await fetch(
+      `https://raw.githubusercontent.com/${repo}/${branch || 'main'}/public/apps.json?t=${Date.now()}`,
+      { cache: 'no-store' }
+    );
+    if (rawRes.ok) {
+      const parsed = await rawRes.json();
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        writeApps(parsed as AppItem[]);
+      }
+    }
+  } catch {
+    // ignore offline boot hydration errors
+  }
 }
 
 async function syncFileToGitHub(
@@ -415,8 +496,8 @@ const requireAdmin: express.RequestHandler = (req, res, next) => {
 
 async function startServer() {
   ensureDirs();
-  // Seed apps.json if missing
-  readApps();
+  // Seed apps.json from public/apps.json or GitHub if empty
+  await hydrateAppsFromGitHubOnBoot();
 
   const app = express();
 
@@ -456,11 +537,41 @@ async function startServer() {
     const status = isAdminConfigured();
     const token = extractBearerToken(req);
     const authenticated = Boolean(token && verifyAdminToken(token));
+    const syncCfg = getGitHubSyncConfig();
+    const [targetRepo] = getGitHubTargetRepo().split('#');
     res.json({
       configured: status.configured,
       source: status.source,
       authenticated,
+      githubSyncConfigured: Boolean(syncCfg),
+      githubRepo: syncCfg?.repo || targetRepo,
     });
+  });
+
+  // Force sync public/apps.json (and public/apk/*) to GitHub Repo (Admin only)
+  app.post('/api/github-sync', requireAdmin, async (_req, res) => {
+    const cfg = getGitHubSyncConfig();
+    if (!cfg) {
+      res.status(400).json({
+        error:
+          'Chưa cấu hình biến môi trường GITHUB_TOKEN trên máy chủ để tự đẩy lên GitHub.',
+      });
+      return;
+    }
+
+    const apps = readApps();
+    const result = await syncFileToGitHub(
+      'public/apps.json',
+      Buffer.from(JSON.stringify(apps, null, 2) + '\n', 'utf-8'),
+      `Sync public/apps.json (${apps.length} apps)`
+    );
+    if (!result.synced) {
+      res.status(502).json({
+        error: result.error || 'Không thể đồng bộ public/apps.json lên GitHub.',
+      });
+      return;
+    }
+    res.json({ synced: true, repo: cfg.repo, count: apps.length });
   });
 
   // First-run admin password setup (locked once configured or when ADMIN_PASSCODE env is set)

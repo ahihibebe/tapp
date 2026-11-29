@@ -18,7 +18,10 @@ interface EditAppModalProps {
   isStaticMode?: boolean;
   adminToken?: string | null;
   onClose: () => void;
-  onSaved: (updated: AppItem) => void;
+  onSaved: (
+    updated: AppItem,
+    meta?: { githubSynced?: boolean; githubSyncError?: string }
+  ) => void;
 }
 
 export const EditAppModal: React.FC<EditAppModalProps> = ({
@@ -147,7 +150,10 @@ export const EditAppModal: React.FC<EditAppModalProps> = ({
           if (!res.ok) {
             throw new Error(data.error || 'Không thể cập nhật ứng dụng.');
           }
-          onSaved(data.app as AppItem);
+          onSaved(data.app as AppItem, {
+            githubSynced: Boolean(data.githubSync?.synced),
+            githubSyncError: data.githubSync?.error,
+          });
           onClose();
           return;
         }

@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Download,
@@ -8,6 +8,7 @@ import {
   Link,
   Loader2,
   Pencil,
+  RefreshCw,
   Smartphone,
   Trash2,
   Tv,
@@ -29,7 +30,10 @@ interface UploadViewProps {
   adminToken?: string | null;
   localOnlyIds?: Set<string>;
   onOpenSyncModal?: () => void;
-  onAppCreated: (app: AppItem, meta?: { githubSynced?: boolean }) => void;
+  onAppCreated: (
+    app: AppItem,
+    meta?: { githubSynced?: boolean; githubSyncError?: string }
+  ) => void;
   onEditApp: (app: AppItem) => void;
   onDeleteApp: (app: AppItem) => void;
   onDownloadApp: (app: AppItem) => void;
@@ -83,6 +87,64 @@ export const UploadView: React.FC<UploadViewProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
+  const [githubSyncInfo, setGithubSyncInfo] = useState<{
+    checked: boolean;
+    configured: boolean;
+    repo: string;
+  }>({ checked: false, configured: false, repo: 'ahihibebe/tapp' });
+  const [syncingNow, setSyncingNow] = useState(false);
+
+  useEffect(() => {
+    if (isStaticMode) return;
+    let active = true;
+    fetch('/api/admin/status', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data) {
+          setGithubSyncInfo({
+            checked: true,
+            configured: Boolean(data.githubSyncConfigured),
+            repo: data.githubRepo || 'ahihibebe/tapp',
+          });
+        }
+      })
+      .catch(() => {
+        // ignore status error
+      });
+    return () => {
+      active = false;
+    };
+  }, [isStaticMode]);
+
+  const handleManualGithubSync = async () => {
+    setErrorMsg('');
+    setSuccessMsg('');
+    setSyncingNow(true);
+    try {
+      const res = await fetch('/api/github-sync', {
+        method: 'POST',
+        headers: adminToken ? { Authorization: `Bearer ${adminToken}` } : undefined,
+      });
+      const data = (await res.json()) as {
+        synced?: boolean;
+        repo?: string;
+        count?: number;
+        error?: string;
+      };
+      if (!res.ok || !data.synced) {
+        throw new Error(data.error || 'Không thể đồng bộ lên GitHub.');
+      }
+      setSuccessMsg(
+        `Đã đồng bộ ${data.count ?? 0} ứng dụng lên public/apps.json tại ${data.repo}.`
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Không thể đồng bộ lên GitHub.'
+      );
+    } finally {
+      setSyncingNow(false);
+    }
+  };
 
   const allCategoryOptions = Array.from(
     new Set([...DEFAULT_CATEGORIES, ...existingCategories])
@@ -205,6 +267,7 @@ export const UploadView: React.FC<UploadViewProps> = ({
       let createdApp: AppItem | null = null;
 
       let githubSynced = false;
+      let githubSyncError: string | undefined;
 
       if (!isStaticMode) {
         const res = await fetch('/api/apps', {
@@ -235,6 +298,7 @@ export const UploadView: React.FC<UploadViewProps> = ({
           }
           createdApp = data.app as AppItem;
           githubSynced = Boolean(data.githubSync?.synced);
+          githubSyncError = data.githubSync?.error;
         }
       }
 
@@ -262,13 +326,15 @@ export const UploadView: React.FC<UploadViewProps> = ({
         saveAppLocal(createdApp);
       }
 
-      onAppCreated(createdApp, { githubSynced });
+      onAppCreated(createdApp, { githubSynced, githubSyncError });
       setSuccessMsg(
         isStaticMode
           ? `Đã lưu "${createdApp.name}" trên máy này. Cập nhật public/apps.json trên GitHub để mọi người đều thấy.`
           : githubSynced
-            ? `Đã thêm "${createdApp.name}" và tự động đồng bộ lên GitHub Repo!`
-            : `Đã thêm "${createdApp.name}" vào kho ứng dụng!`
+            ? `Đã thêm "${createdApp.name}" và tự động đồng bộ lên public/apps.json trên GitHub!`
+            : githubSyncError
+              ? `Đã lưu "${createdApp.name}" vào public/apps.json cục bộ (chưa đẩy được lên GitHub: ${githubSyncError}).`
+              : `Đã thêm "${createdApp.name}" vào public/apps.json trên máy chủ!`
       );
       setName('');
       setIconText('');
@@ -326,6 +392,43 @@ export const UploadView: React.FC<UploadViewProps> = ({
           </header>
 
           <form onSubmit={handleSubmit} className="p-5 space-y-5">
+            {!isStaticMode && githubSyncInfo.checked ? (
+              <div
+                className={`rounded-xl px-3.5 py-2.5 text-xs flex items-center justify-between gap-2 border ${
+                  githubSyncInfo.configured
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    : 'bg-slate-50 border-slate-200 text-slate-700'
+                }`}
+              >
+                <span className="leading-relaxed">
+                  {githubSyncInfo.configured ? (
+                    <>
+                      Tự động đồng bộ <code>public/apps.json</code> lên{' '}
+                      <strong>{githubSyncInfo.repo}</strong>: <strong>Đang bật</strong>
+                    </>
+                  ) : (
+                    <>
+                      Đang lưu vào <code>public/apps.json</code> trên máy chủ. Thêm{' '}
+                      <code>GITHUB_TOKEN</code> vào Secrets để tự đẩy lên{' '}
+                      <strong>{githubSyncInfo.repo}</strong>.
+                    </>
+                  )}
+                </span>
+                {githubSyncInfo.configured ? (
+                  <button
+                    type="button"
+                    onClick={handleManualGithubSync}
+                    disabled={syncingNow}
+                    className="shrink-0 h-8 px-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold inline-flex items-center gap-1 disabled:opacity-60"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${syncingNow ? 'animate-spin' : ''}`}
+                    />
+                    <span>Đồng bộ ngay</span>
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
             {/* Source Mode Switcher */}
             <div>
               <span className="block text-xs font-semibold text-slate-600 mb-2">

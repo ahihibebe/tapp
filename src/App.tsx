@@ -360,14 +360,16 @@ export default function App() {
       }
       if (!res.ok) throw new Error('Delete failed');
       const data = (await res.json()) as {
-        githubSync?: { enabled?: boolean; synced?: boolean };
+        githubSync?: { enabled?: boolean; synced?: boolean; error?: string };
       };
       setApps((prev) => prev.filter((item) => item.id !== app.id));
       if (selectedApp?.id === app.id) setSelectedApp(null);
       showToast(
         data.githubSync?.synced
-          ? `Đã xóa ${app.name} và đồng bộ lên GitHub Repo`
-          : `Đã xóa ${app.name}`
+          ? `Đã xóa ${app.name} và tự động đồng bộ public/apps.json lên GitHub`
+          : data.githubSync?.error
+            ? `Đã xóa ${app.name} (lỗi đẩy GitHub: ${data.githubSync.error})`
+            : `Đã xóa ${app.name}`
       );
     } catch {
       showToast('Không thể xóa ứng dụng');
@@ -376,7 +378,7 @@ export default function App() {
 
   const handleAppCreated = (
     newApp: AppItem,
-    meta?: { githubSynced?: boolean }
+    meta?: { githubSynced?: boolean; githubSyncError?: string }
   ) => {
     setApps((prev) => [newApp, ...prev]);
     if (isStaticMode) {
@@ -387,13 +389,18 @@ export default function App() {
     } else {
       showToast(
         meta?.githubSynced
-          ? `Đã thêm ${newApp.name} và đồng bộ lên GitHub Repo`
-          : `Đã thêm ${newApp.name}`
+          ? `Đã thêm ${newApp.name} và tự động đồng bộ lên public/apps.json trên GitHub`
+          : meta?.githubSyncError
+            ? `Đã lưu ${newApp.name} cục bộ (${meta.githubSyncError})`
+            : `Đã thêm ${newApp.name}`
       );
     }
   };
 
-  const handleAppUpdated = (updatedApp: AppItem) => {
+  const handleAppUpdated = (
+    updatedApp: AppItem,
+    meta?: { githubSynced?: boolean; githubSyncError?: string }
+  ) => {
     setApps((prev) =>
       prev.map((item) => (item.id === updatedApp.id ? updatedApp : item))
     );
@@ -406,7 +413,13 @@ export default function App() {
       setShowSyncModal(true);
       showToast(`Đã cập nhật ${updatedApp.name} — hãy đồng bộ lên Repo`);
     } else {
-      showToast(`Đã cập nhật ${updatedApp.name}`);
+      showToast(
+        meta?.githubSynced
+          ? `Đã cập nhật ${updatedApp.name} và tự động đồng bộ public/apps.json`
+          : meta?.githubSyncError
+            ? `Đã cập nhật ${updatedApp.name} cục bộ (${meta.githubSyncError})`
+            : `Đã cập nhật ${updatedApp.name}`
+      );
     }
   };
 
