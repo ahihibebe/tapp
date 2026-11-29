@@ -143,9 +143,12 @@ export const AppDetailSheet: React.FC<AppDetailSheetProps> = ({
 
           <div className="mt-4 rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2.5 flex items-center justify-between gap-2">
             <span className="font-mono text-xs text-slate-600 truncate">
-              {app.downloadUrl.startsWith('/')
-                ? `${window.location.origin}${app.downloadUrl}`
-                : app.downloadUrl}
+              {app.downloadUrl.startsWith('idb://')
+                ? 'Tệp APK lưu cục bộ trên trình duyệt này'
+                : app.downloadUrl.startsWith('/') ||
+                    app.downloadUrl.startsWith('./')
+                  ? new URL(app.downloadUrl, window.location.href).href
+                  : app.downloadUrl}
             </span>
             <button
               type="button"

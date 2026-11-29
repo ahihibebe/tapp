@@ -9,7 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { DEFAULT_CATEGORIES, ICON_COLOR_PALETTE } from '../data/defaultApps';
-import { updateAppLocal } from '../lib/storage';
+import { updateAppLocal, uploadApkHybrid } from '../lib/storage';
 import type { AppItem, PlatformType } from '../types';
 
 interface EditAppModalProps {
@@ -74,39 +74,13 @@ export const EditAppModal: React.FC<EditAppModalProps> = ({
     setErrorMsg('');
     setUploadingFile(true);
 
-    const mb = file.size / (1024 * 1024);
-    const formattedSize =
-      mb >= 1
-        ? `${mb.toFixed(1)} MB`
-        : `${Math.max(1, Math.round(file.size / 1024))} KB`;
-
     try {
-      if (!isStaticMode) {
-        const res = await fetch('/api/upload-file', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/octet-stream',
-            'X-File-Name': encodeURIComponent(file.name),
-            ...(adminToken ? { Authorization: `Bearer ${adminToken}` } : {}),
-          },
-          body: file,
-        });
-        const ct = res.headers.get('content-type') || '';
-        if (ct.includes('application/json')) {
-          const data = await res.json();
-          if (!res.ok) {
-            throw new Error(data.error || 'Tải tệp thất bại.');
-          }
-          setDownloadUrl(data.downloadUrl);
-          setFileSize(data.fileSize);
-        } else {
-          setDownloadUrl(URL.createObjectURL(file));
-          setFileSize(formattedSize);
-        }
-      } else {
-        setDownloadUrl(URL.createObjectURL(file));
-        setFileSize(formattedSize);
-      }
+      const uploaded = await uploadApkHybrid(file, {
+        isStaticMode,
+        adminToken,
+      });
+      setDownloadUrl(uploaded.downloadUrl);
+      setFileSize(uploaded.fileSize);
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : 'Không thể tải tệp thay thế.'

@@ -10,8 +10,10 @@ import type { AppItem } from './src/types';
 const PORT = 3000;
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const APPS_FILE = path.join(DATA_DIR, 'apps.json');
+const PUBLIC_APPS_FILE = path.resolve(process.cwd(), 'public', 'apps.json');
 const ADMIN_FILE = path.join(DATA_DIR, 'admin.json');
 const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
+const APK_DIR = path.resolve(process.cwd(), 'public', 'apk');
 const SESSION_SECRET =
   process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
     ? process.env.SESSION_SECRET
@@ -30,6 +32,9 @@ function ensureDirs() {
   }
   if (!fs.existsSync(UPLOADS_DIR)) {
     fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+  }
+  if (!fs.existsSync(APK_DIR)) {
+    fs.mkdirSync(APK_DIR, { recursive: true });
   }
 }
 
@@ -54,12 +59,30 @@ function readApps(): AppItem[] {
 
 function writeApps(apps: AppItem[]) {
   ensureDirs();
-  fs.writeFileSync(APPS_FILE, JSON.stringify(apps, null, 2), 'utf-8');
+  const serialized = JSON.stringify(apps, null, 2);
+  fs.writeFileSync(APPS_FILE, serialized, 'utf-8');
+  try {
+    fs.writeFileSync(PUBLIC_APPS_FILE, serialized + '\n', 'utf-8');
+  } catch {
+    // ignore if public dir is read-only
+  }
 }
 
 function sanitizeFileName(name: string): string {
   const base = path.basename(name).replace(/[^a-zA-Z0-9._-]/g, '_');
   return base || `app_${Date.now()}.apk`;
+}
+
+function getUniqueApkName(safeOriginal: string): string {
+  ensureDirs();
+  const candidate = path.resolve(APK_DIR, safeOriginal);
+  if (candidate.startsWith(APK_DIR + path.sep) && !fs.existsSync(candidate)) {
+    return safeOriginal;
+  }
+  const ext = path.extname(safeOriginal);
+  const base = path.basename(safeOriginal, ext);
+  const suffix = crypto.randomBytes(3).toString('hex');
+  return `${base}_${suffix}${ext}`;
 }
 
 function formatBytes(bytes: number): string {
@@ -71,7 +94,13 @@ function formatBytes(bytes: number): string {
 }
 
 function isSafeDownloadUrl(url: string): boolean {
-  if (url.startsWith('/api/files/')) return true;
+  if (
+    url.startsWith('./apk/') ||
+    url.startsWith('/apk/') ||
+    url.startsWith('/api/files/')
+  ) {
+    return true;
+  }
   try {
     const parsed = new URL(url);
     return parsed.protocol === 'https:' || parsed.protocol === 'http:';
@@ -348,9 +377,12 @@ async function startServer() {
         const decodedName =
           typeof headerName === 'string' ? decodeURIComponent(headerName) : 'app.apk';
         const safeOriginal = sanitizeFileName(decodedName);
-        const uniquePrefix = crypto.randomBytes(4).toString('hex');
-        const storedName = `${uniquePrefix}_${safeOriginal}`;
-        const targetPath = path.join(UPLOADS_DIR, storedName);
+        const storedName = getUniqueApkName(safeOriginal);
+        const targetPath = path.resolve(APK_DIR, storedName);
+        if (!targetPath.startsWith(APK_DIR + path.sep)) {
+          res.status(400).json({ error: 'Tên tệp không hợp lệ.' });
+          return;
+        }
 
         const bodyBuffer = Buffer.isBuffer(req.body)
           ? req.body
@@ -367,7 +399,7 @@ async function startServer() {
           fileName: safeOriginal,
           storedName,
           fileSize: formatBytes(bodyBuffer.length),
-          downloadUrl: `/api/files/${encodeURIComponent(storedName)}`,
+          downloadUrl: `./apk/${encodeURIComponent(storedName)}`,
         });
       } catch (err) {
         console.error('Upload error:', err);
@@ -376,11 +408,142 @@ async function startServer() {
     }
   );
 
-  // Direct file download route (public)
+  // Chunked APK upload (Admin only, bypasses 32MB proxy body limit)
+  app.post(
+    '/api/upload-chunk',
+    requireAdmin,
+    express.raw({ type: '*/*', limit: '10mb' }),
+    (req, res) => {
+      try {
+        const uploadId =
+          typeof req.headers['x-upload-id'] === 'string'
+            ? req.headers['x-upload-id'].trim()
+            : '';
+        const chunkIndex = Number(req.headers['x-chunk-index']);
+
+        if (!/^[a-f0-9]{16,32}$/.test(uploadId)) {
+          res.status(400).json({ error: 'Mã phiên tải lên không hợp lệ.' });
+          return;
+        }
+        if (!Number.isInteger(chunkIndex) || chunkIndex < 0) {
+          res.status(400).json({ error: 'Thứ tự mảnh tải lên không hợp lệ.' });
+          return;
+        }
+
+        const chunkBuf = Buffer.isBuffer(req.body)
+          ? req.body
+          : Buffer.from(req.body || '');
+        if (chunkBuf.length === 0) {
+          res.status(400).json({ error: 'Mảnh dữ liệu rỗng.' });
+          return;
+        }
+
+        ensureDirs();
+        const tmpPath = path.resolve(UPLOADS_DIR, `tmp_${uploadId}`);
+        if (!tmpPath.startsWith(UPLOADS_DIR + path.sep)) {
+          res.status(400).json({ error: 'Đường dẫn không hợp lệ.' });
+          return;
+        }
+
+        if (chunkIndex === 0) {
+          fs.writeFileSync(tmpPath, chunkBuf);
+        } else {
+          if (!fs.existsSync(tmpPath)) {
+            res.status(400).json({ error: 'Phiên tải lên không tồn tại.' });
+            return;
+          }
+          const stat = fs.statSync(tmpPath);
+          if (stat.size + chunkBuf.length > 150 * 1024 * 1024) {
+            try {
+              fs.unlinkSync(tmpPath);
+            } catch {
+              // ignore cleanup
+            }
+            res.status(413).json({ error: 'Tệp vượt quá giới hạn 150 MB.' });
+            return;
+          }
+          fs.appendFileSync(tmpPath, chunkBuf);
+        }
+
+        res.json({ ok: true, chunkIndex });
+      } catch (err) {
+        console.error('Chunk upload error:', err);
+        res.status(500).json({ error: 'Không thể lưu mảnh tệp tải lên.' });
+      }
+    }
+  );
+
+  app.post('/api/upload-complete', requireAdmin, (req, res) => {
+    try {
+      const uploadId =
+        typeof req.body?.uploadId === 'string'
+          ? req.body.uploadId.trim()
+          : '';
+      const rawName =
+        typeof req.body?.fileName === 'string'
+          ? req.body.fileName
+          : 'app.apk';
+
+      if (!/^[a-f0-9]{16,32}$/.test(uploadId)) {
+        res.status(400).json({ error: 'Mã phiên tải lên không hợp lệ.' });
+        return;
+      }
+
+      const tmpPath = path.resolve(UPLOADS_DIR, `tmp_${uploadId}`);
+      if (
+        !tmpPath.startsWith(UPLOADS_DIR + path.sep) ||
+        !fs.existsSync(tmpPath)
+      ) {
+        res.status(404).json({ error: 'Không tìm thấy tệp tải lên tạm.' });
+        return;
+      }
+
+      const safeOriginal = sanitizeFileName(rawName);
+      const storedName = getUniqueApkName(safeOriginal);
+      const finalPath = path.resolve(APK_DIR, storedName);
+      if (!finalPath.startsWith(APK_DIR + path.sep)) {
+        res.status(400).json({ error: 'Tên tệp không hợp lệ.' });
+        return;
+      }
+
+      fs.renameSync(tmpPath, finalPath);
+      const stat = fs.statSync(finalPath);
+
+      res.json({
+        fileName: safeOriginal,
+        storedName,
+        fileSize: formatBytes(stat.size),
+        downloadUrl: `./apk/${encodeURIComponent(storedName)}`,
+      });
+    } catch (err) {
+      console.error('Complete upload error:', err);
+      res.status(500).json({ error: 'Không thể hoàn tất tải tệp lên.' });
+    }
+  });
+
+  // Direct APK download route from repo public/apk/ folder
+  app.get('/apk/:filename', (req, res) => {
+    const requested = path.basename(req.params.filename);
+    const fullPath = path.resolve(APK_DIR, requested);
+
+    if (!fullPath.startsWith(APK_DIR + path.sep) || !fs.existsSync(fullPath)) {
+      res.status(404).json({ error: 'Không tìm thấy tệp APK.' });
+      return;
+    }
+
+    res.download(fullPath, requested);
+  });
+
+  // Legacy /api/files/:filename download route (checks APK_DIR then UPLOADS_DIR)
   app.get('/api/files/:filename', (req, res) => {
     const requested = path.basename(req.params.filename);
-    const fullPath = path.resolve(UPLOADS_DIR, requested);
+    const apkPath = path.resolve(APK_DIR, requested);
+    if (apkPath.startsWith(APK_DIR + path.sep) && fs.existsSync(apkPath)) {
+      res.download(apkPath, requested);
+      return;
+    }
 
+    const fullPath = path.resolve(UPLOADS_DIR, requested);
     if (
       !fullPath.startsWith(UPLOADS_DIR + path.sep) ||
       !fs.existsSync(fullPath)
@@ -580,9 +743,29 @@ async function startServer() {
       return;
     }
 
-    // Remove local uploaded file if present
-    if (target.downloadUrl.startsWith('/api/files/')) {
-      const filePart = decodeURIComponent(target.downloadUrl.replace('/api/files/', ''));
+    // Remove local uploaded file if present in public/apk or uploads
+    if (
+      target.downloadUrl.startsWith('./apk/') ||
+      target.downloadUrl.startsWith('/apk/')
+    ) {
+      const filePart = decodeURIComponent(
+        target.downloadUrl.replace(/^\.?\/apk\//, '')
+      );
+      const safePath = path.resolve(APK_DIR, path.basename(filePart));
+      if (
+        safePath.startsWith(APK_DIR + path.sep) &&
+        fs.existsSync(safePath)
+      ) {
+        try {
+          fs.unlinkSync(safePath);
+        } catch {
+          // ignore cleanup error
+        }
+      }
+    } else if (target.downloadUrl.startsWith('/api/files/')) {
+      const filePart = decodeURIComponent(
+        target.downloadUrl.replace('/api/files/', '')
+      );
       const safePath = path.resolve(UPLOADS_DIR, path.basename(filePart));
       if (
         safePath.startsWith(UPLOADS_DIR + path.sep) &&

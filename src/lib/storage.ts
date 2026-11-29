@@ -1,4 +1,5 @@
 import { DEFAULT_APPS } from '../data/defaultApps';
+import { deleteLocalApkFile, saveLocalApkFile } from './idbFiles';
 import type { AppItem, GitHubReleaseInfo } from '../types';
 
 const CUSTOM_APPS_KEY = 'tapp_custom_apps_v1';
@@ -105,6 +106,10 @@ export function updateAppLocal(updated: AppItem): void {
 
 export function deleteAppLocal(id: string): void {
   const current = readJsonStorage<AppItem[]>(CUSTOM_APPS_KEY, []);
+  const target = current.find((a) => a.id === id);
+  if (target?.downloadUrl.startsWith('idb://')) {
+    void deleteLocalApkFile(target.downloadUrl);
+  }
   writeJsonStorage(
     CUSTOM_APPS_KEY,
     current.filter((a) => a.id !== id)
@@ -113,6 +118,116 @@ export function deleteAppLocal(id: string): void {
   if (!deletedIds.includes(id)) {
     writeJsonStorage(DELETED_IDS_KEY, [...deletedIds, id]);
   }
+}
+
+export function formatFileSize(bytes: number): string {
+  const mb = bytes / (1024 * 1024);
+  if (mb >= 1) return `${mb.toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+export async function uploadApkHybrid(
+  file: File,
+  options: { isStaticMode: boolean; adminToken?: string | null }
+): Promise<{ fileName: string; fileSize: string; downloadUrl: string }> {
+  const formattedSize = formatFileSize(file.size);
+
+  if (options.isStaticMode) {
+    const downloadUrl = await saveLocalApkFile(file);
+    return {
+      fileName: file.name,
+      fileSize: formattedSize,
+      downloadUrl,
+    };
+  }
+
+  const authHeaders: Record<string, string> = options.adminToken
+    ? { Authorization: `Bearer ${options.adminToken}` }
+    : {};
+
+  // Use single request for files <= 10 MB, chunked upload for larger APKs
+  const CHUNK_SIZE = 5 * 1024 * 1024;
+  if (file.size <= 10 * 1024 * 1024) {
+    const res = await fetch('/api/upload-file', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'X-File-Name': encodeURIComponent(file.name),
+        ...authHeaders,
+      },
+      body: file,
+    });
+    const ct = res.headers.get('content-type') || '';
+    if (ct.includes('application/json')) {
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Tải tệp thất bại.');
+      }
+      return {
+        fileName: data.fileName,
+        fileSize: data.fileSize,
+        downloadUrl: data.downloadUrl,
+      };
+    }
+    throw new Error(
+      res.status === 413
+        ? 'Tệp quá lớn vượt giới hạn của máy chủ.'
+        : `Máy chủ trả về lỗi (${res.status}) khi tải tệp lên.`
+    );
+  }
+
+  const randBytes = crypto.getRandomValues(new Uint8Array(8));
+  const uploadId = Array.from(randBytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+
+  const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
+  for (let i = 0; i < totalChunks; i++) {
+    const start = i * CHUNK_SIZE;
+    const end = Math.min(file.size, start + CHUNK_SIZE);
+    const slice = file.slice(start, end);
+    const chunkRes = await fetch('/api/upload-chunk', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'X-Upload-Id': uploadId,
+        'X-Chunk-Index': String(i),
+        ...authHeaders,
+      },
+      body: slice,
+    });
+    const ct = chunkRes.headers.get('content-type') || '';
+    if (ct.includes('application/json')) {
+      const data = await chunkRes.json();
+      if (!chunkRes.ok) {
+        throw new Error(data.error || 'Tải mảnh tệp thất bại.');
+      }
+    } else if (!chunkRes.ok) {
+      throw new Error(`Lỗi máy chủ (${chunkRes.status}) khi tải tệp lên.`);
+    }
+  }
+
+  const finishRes = await fetch('/api/upload-complete', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHeaders,
+    },
+    body: JSON.stringify({ uploadId, fileName: file.name }),
+  });
+  const finishCt = finishRes.headers.get('content-type') || '';
+  if (finishCt.includes('application/json')) {
+    const data = await finishRes.json();
+    if (!finishRes.ok) {
+      throw new Error(data.error || 'Không thể hoàn tất tải tệp lên.');
+    }
+    return {
+      fileName: data.fileName,
+      fileSize: data.fileSize,
+      downloadUrl: data.downloadUrl,
+    };
+  }
+  throw new Error('Không thể hoàn tất tải tệp lên máy chủ.');
 }
 
 export function incrementDownloadLocal(id: string, nextCount: number): void {

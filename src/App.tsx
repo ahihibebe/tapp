@@ -16,6 +16,7 @@ import { BottomNav } from './components/BottomNav';
 import { CategoryCard } from './components/CategoryCard';
 import { EditAppModal } from './components/EditAppModal';
 import { UploadView } from './components/UploadView';
+import { getLocalApkFile } from './lib/idbFiles';
 import {
   deleteAppLocal,
   incrementDownloadLocal,
@@ -186,7 +187,78 @@ export default function App() {
     }));
   }, [filteredApps, featuredApp]);
 
-  const handleDirectDownload = (app: AppItem) => {
+  const handleDirectDownload = async (app: AppItem) => {
+    const url = app.downloadUrl;
+
+    if (url.startsWith('idb://')) {
+      try {
+        const stored = await getLocalApkFile(url);
+        if (!stored) {
+          showToast(
+            'Không tìm thấy tệp APK trong bộ nhớ trình duyệt. Hãy tải lên lại.'
+          );
+          return;
+        }
+        const blobUrl = URL.createObjectURL(stored.blob);
+        const link = document.createElement('a');
+        link.href = blobUrl;
+        link.setAttribute('download', stored.fileName || `${app.name}.apk`);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+      } catch {
+        showToast('Không thể đọc tệp APK từ bộ nhớ trình duyệt');
+        return;
+      }
+    } else if (
+      url.startsWith('./apk/') ||
+      url.startsWith('/apk/') ||
+      url.startsWith('/api/files/')
+    ) {
+      try {
+        const check = await fetch(url, { method: 'HEAD' });
+        if (!check.ok) {
+          showToast(
+            'Tệp APK không còn trong thư mục apk hoặc trên máy chủ. Vui lòng Sửa và tải tệp lên lại.'
+          );
+          return;
+        }
+      } catch {
+        // Proceed with direct download attempt
+      }
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', '');
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } else if (url.startsWith('blob:')) {
+      try {
+        const check = await fetch(url);
+        if (!check.ok) throw new Error('Expired');
+        const link = document.createElement('a');
+        link.href = url;
+        link.setAttribute('download', `${app.name}.apk`);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+      } catch {
+        showToast(
+          'Liên kết tệp tạm đã hết hạn. Vui lòng Sửa và tải lại tệp APK.'
+        );
+        return;
+      }
+    } else {
+      const link = document.createElement('a');
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    }
+
     const nextDownloads = (app.downloads || 0) + 1;
     setApps((prev) =>
       prev.map((item) =>
@@ -207,26 +279,18 @@ export default function App() {
       }).catch(() => {});
     }
 
-    // Trigger direct download via anchor without window.open
-    const link = document.createElement('a');
-    link.href = app.downloadUrl;
-    if (app.downloadUrl.startsWith('/') || app.downloadUrl.startsWith('blob:')) {
-      link.setAttribute('download', `${app.name}.apk`);
-    } else {
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-    }
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-
     showToast(`Đang tải xuống ${app.name}`);
   };
 
   const handleCopyLink = async (app: AppItem) => {
-    const fullUrl = app.downloadUrl.startsWith('/')
-      ? `${window.location.origin}${app.downloadUrl}`
-      : app.downloadUrl;
+    if (app.downloadUrl.startsWith('idb://')) {
+      showToast('Tệp APK lưu cục bộ trên trình duyệt này (không có link công khai)');
+      return;
+    }
+    const fullUrl =
+      app.downloadUrl.startsWith('/') || app.downloadUrl.startsWith('./')
+        ? new URL(app.downloadUrl, window.location.href).href
+        : app.downloadUrl;
     try {
       await navigator.clipboard.writeText(fullUrl);
       showToast(`Đã sao chép liên kết ${app.name}`);

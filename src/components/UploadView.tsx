@@ -14,7 +14,11 @@ import {
   UploadCloud,
 } from 'lucide-react';
 import { DEFAULT_CATEGORIES, ICON_COLOR_PALETTE } from '../data/defaultApps';
-import { fetchGithubReleaseHybrid, saveAppLocal } from '../lib/storage';
+import {
+  fetchGithubReleaseHybrid,
+  saveAppLocal,
+  uploadApkHybrid,
+} from '../lib/storage';
 import type { AppItem, GitHubReleaseInfo, PlatformType } from '../types';
 
 interface UploadViewProps {
@@ -86,42 +90,14 @@ export const UploadView: React.FC<UploadViewProps> = ({
     setSuccessMsg('');
     setUploadingFile(true);
 
-    const mb = file.size / (1024 * 1024);
-    const formattedSize =
-      mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.max(1, Math.round(file.size / 1024))} KB`;
-
     try {
-      if (!isStaticMode) {
-        const res = await fetch('/api/upload-file', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/octet-stream',
-            'X-File-Name': encodeURIComponent(file.name),
-            ...(adminToken ? { Authorization: `Bearer ${adminToken}` } : {}),
-          },
-          body: file,
-        });
-
-        const ct = res.headers.get('content-type') || '';
-        if (ct.includes('application/json')) {
-          const data = await res.json();
-          if (!res.ok) {
-            throw new Error(data.error || 'Tải tệp thất bại.');
-          }
-          setUploadedFileName(data.fileName);
-          setDownloadUrl(data.downloadUrl);
-          setFileSize(data.fileSize);
-        } else {
-          // Static fallback
-          setUploadedFileName(file.name);
-          setDownloadUrl(URL.createObjectURL(file));
-          setFileSize(formattedSize);
-        }
-      } else {
-        setUploadedFileName(file.name);
-        setDownloadUrl(URL.createObjectURL(file));
-        setFileSize(formattedSize);
-      }
+      const uploaded = await uploadApkHybrid(file, {
+        isStaticMode,
+        adminToken,
+      });
+      setUploadedFileName(uploaded.fileName);
+      setDownloadUrl(uploaded.downloadUrl);
+      setFileSize(uploaded.fileSize);
 
       if (!name.trim()) {
         const cleanTitle = file.name
@@ -442,6 +418,11 @@ export const UploadView: React.FC<UploadViewProps> = ({
                     </div>
                   )}
                 </div>
+                {isStaticMode ? (
+                  <p className="mt-2 text-[11px] text-amber-700 bg-amber-50 border border-amber-200/80 rounded-lg px-3 py-1.5">
+                    Chế độ GitHub Pages không có máy chủ lưu tệp: tệp APK tải lên chỉ lưu trên trình duyệt này. Để chia sẻ cho mọi người, hãy dùng tab <strong>GitHub Repo</strong> hoặc <strong>Link trực tiếp</strong>.
+                  </p>
+                ) : null}
               </div>
             ) : null}
 
@@ -508,13 +489,13 @@ export const UploadView: React.FC<UploadViewProps> = ({
             {sourceMode === 'url' ? (
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1.5">
-                  Liên kết tải APK trực tiếp
+                  Liên kết tải APK trực tiếp hoặc đường dẫn trong thư mục apk
                 </label>
                 <input
-                  type="url"
+                  type="text"
                   value={downloadUrl}
                   onChange={(e) => setDownloadUrl(e.target.value)}
-                  placeholder="https://github.com/.../releases/download/.../app.apk"
+                  placeholder="https://... hoặc ./apk/ten-ung-dung.apk"
                   className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
