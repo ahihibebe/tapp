@@ -67,6 +67,36 @@ export default defineConfig(() => {
                 'utf-8',
               );
             }
+
+            const readNonEmptyApps = (filePath: string) => {
+              if (!fs.existsSync(filePath)) return null;
+              try {
+                const raw = fs.readFileSync(filePath, 'utf-8');
+                const parsed = JSON.parse(raw);
+                if (Array.isArray(parsed) && parsed.length > 0) {
+                  return {raw, count: parsed.length};
+                }
+              } catch {
+                // ignore malformed json
+              }
+              return null;
+            };
+
+            const publicApps = readNonEmptyApps(
+              path.resolve(__dirname, 'public/apps.json'),
+            );
+            const rootApps = readNonEmptyApps(
+              path.resolve(__dirname, 'apps.json'),
+            );
+            if (!publicApps && rootApps) {
+              fs.writeFileSync(
+                path.resolve(distDir, 'apps.json'),
+                rootApps.raw.endsWith('\n')
+                  ? rootApps.raw
+                  : `${rootApps.raw}\n`,
+                'utf-8',
+              );
+            }
           }
         },
       },

@@ -72,6 +72,147 @@ function writeApps(apps: AppItem[]) {
   }
 }
 
+interface GitHubSyncResult {
+  enabled: boolean;
+  synced: boolean;
+  error?: string;
+}
+
+function getGitHubSyncConfig(): {
+  token: string;
+  repo: string;
+  branch: string;
+} | null {
+  const token =
+    typeof process.env.GITHUB_TOKEN === 'string'
+      ? process.env.GITHUB_TOKEN.trim()
+      : '';
+  const repo =
+    typeof process.env.GITHUB_REPO === 'string' && process.env.GITHUB_REPO.trim()
+      ? process.env.GITHUB_REPO.trim()
+      : '';
+  const branch =
+    typeof process.env.GITHUB_BRANCH === 'string' &&
+    process.env.GITHUB_BRANCH.trim()
+      ? process.env.GITHUB_BRANCH.trim()
+      : 'main';
+  if (!token || !/^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/.test(repo)) {
+    return null;
+  }
+  return { token, repo, branch };
+}
+
+async function syncFileToGitHub(
+  repoPath: string,
+  contentBuffer: Buffer,
+  message: string
+): Promise<GitHubSyncResult> {
+  const cfg = getGitHubSyncConfig();
+  if (!cfg) {
+    return { enabled: false, synced: false };
+  }
+
+  const encodedPath = repoPath
+    .split('/')
+    .map((part) => encodeURIComponent(part))
+    .join('/');
+  const baseUrl = `https://api.github.com/repos/${cfg.repo}/contents/${encodedPath}`;
+  const headers = {
+    Authorization: `Bearer ${cfg.token}`,
+    Accept: 'application/vnd.github+json',
+    'User-Agent': 'TApp-Repo-Sync',
+    'Content-Type': 'application/json',
+  };
+
+  try {
+    let sha: string | undefined;
+    const getRes = await fetch(
+      `${baseUrl}?ref=${encodeURIComponent(cfg.branch)}`,
+      { headers }
+    );
+    if (getRes.ok) {
+      const existing = (await getRes.json()) as { sha?: string };
+      sha = existing.sha;
+    }
+
+    const putRes = await fetch(baseUrl, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({
+        message,
+        content: contentBuffer.toString('base64'),
+        branch: cfg.branch,
+        ...(sha ? { sha } : {}),
+      }),
+    });
+
+    if (!putRes.ok) {
+      return {
+        enabled: true,
+        synced: false,
+        error: `GitHub trả về mã ${putRes.status} khi đồng bộ ${repoPath}.`,
+      };
+    }
+
+    return { enabled: true, synced: true };
+  } catch {
+    return {
+      enabled: true,
+      synced: false,
+      error: `Không thể kết nối GitHub để đồng bộ ${repoPath}.`,
+    };
+  }
+}
+
+async function deleteFileFromGitHub(
+  repoPath: string,
+  message: string
+): Promise<GitHubSyncResult> {
+  const cfg = getGitHubSyncConfig();
+  if (!cfg) {
+    return { enabled: false, synced: false };
+  }
+
+  const encodedPath = repoPath
+    .split('/')
+    .map((part) => encodeURIComponent(part))
+    .join('/');
+  const baseUrl = `https://api.github.com/repos/${cfg.repo}/contents/${encodedPath}`;
+  const headers = {
+    Authorization: `Bearer ${cfg.token}`,
+    Accept: 'application/vnd.github+json',
+    'User-Agent': 'TApp-Repo-Sync',
+    'Content-Type': 'application/json',
+  };
+
+  try {
+    const getRes = await fetch(
+      `${baseUrl}?ref=${encodeURIComponent(cfg.branch)}`,
+      { headers }
+    );
+    if (!getRes.ok) {
+      return { enabled: true, synced: false };
+    }
+    const existing = (await getRes.json()) as { sha?: string };
+    if (!existing.sha) {
+      return { enabled: true, synced: false };
+    }
+
+    const delRes = await fetch(baseUrl, {
+      method: 'DELETE',
+      headers,
+      body: JSON.stringify({
+        message,
+        sha: existing.sha,
+        branch: cfg.branch,
+      }),
+    });
+    return { enabled: true, synced: delRes.ok };
+  } catch {
+    return { enabled: true, synced: false };
+  }
+}
+
 function sanitizeFileName(name: string): string {
   const base = path.basename(name).replace(/[^a-zA-Z0-9._-]/g, '_');
   return base || `app_${Date.now()}.apk`;
@@ -409,7 +550,7 @@ async function startServer() {
     '/api/upload-file',
     requireAdmin,
     express.raw({ type: '*/*', limit: '150mb' }),
-    (req, res) => {
+    async (req, res) => {
       try {
         const headerName = req.headers['x-file-name'];
         const decodedName =
@@ -433,11 +574,21 @@ async function startServer() {
 
         fs.writeFileSync(targetPath, bodyBuffer);
 
+        const githubSync =
+          bodyBuffer.length <= 95 * 1024 * 1024
+            ? await syncFileToGitHub(
+                `public/apk/${storedName}`,
+                bodyBuffer,
+                `Upload APK ${storedName}`
+              )
+            : { enabled: false, synced: false };
+
         res.json({
           fileName: safeOriginal,
           storedName,
           fileSize: formatBytes(bodyBuffer.length),
           downloadUrl: `./apk/${encodeURIComponent(storedName)}`,
+          githubSync,
         });
       } catch (err) {
         console.error('Upload error:', err);
@@ -511,7 +662,7 @@ async function startServer() {
     }
   );
 
-  app.post('/api/upload-complete', requireAdmin, (req, res) => {
+  app.post('/api/upload-complete', requireAdmin, async (req, res) => {
     try {
       const uploadId =
         typeof req.body?.uploadId === 'string'
@@ -547,11 +698,21 @@ async function startServer() {
       fs.renameSync(tmpPath, finalPath);
       const stat = fs.statSync(finalPath);
 
+      const githubSync =
+        stat.size <= 95 * 1024 * 1024
+          ? await syncFileToGitHub(
+              `public/apk/${storedName}`,
+              fs.readFileSync(finalPath),
+              `Upload APK ${storedName}`
+            )
+          : { enabled: false, synced: false };
+
       res.json({
         fileName: safeOriginal,
         storedName,
         fileSize: formatBytes(stat.size),
         downloadUrl: `./apk/${encodeURIComponent(storedName)}`,
+        githubSync,
       });
     } catch (err) {
       console.error('Complete upload error:', err);
@@ -596,7 +757,7 @@ async function startServer() {
   });
 
   // Add a new app (Admin only)
-  app.post('/api/apps', requireAdmin, (req, res) => {
+  app.post('/api/apps', requireAdmin, async (req, res) => {
     const body = req.body || {};
     const name = typeof body.name === 'string' ? body.name.trim() : '';
     const version = typeof body.version === 'string' ? body.version.trim() : 'v1.0.0';
@@ -659,11 +820,17 @@ async function startServer() {
     apps.unshift(newApp);
     writeApps(apps);
 
-    res.status(201).json({ app: newApp });
+    const githubSync = await syncFileToGitHub(
+      'public/apps.json',
+      Buffer.from(JSON.stringify(apps, null, 2) + '\n', 'utf-8'),
+      `Add app ${newApp.name}`
+    );
+
+    res.status(201).json({ app: newApp, githubSync });
   });
 
   // Update an existing app (Admin only)
-  app.put('/api/apps/:id', requireAdmin, (req, res) => {
+  app.put('/api/apps/:id', requireAdmin, async (req, res) => {
     const { id } = req.params;
     const apps = readApps();
     const index = apps.findIndex((a) => a.id === id);
@@ -754,7 +921,12 @@ async function startServer() {
 
     apps[index] = updatedApp;
     writeApps(apps);
-    res.json({ app: updatedApp });
+    const githubSync = await syncFileToGitHub(
+      'public/apps.json',
+      Buffer.from(JSON.stringify(apps, null, 2) + '\n', 'utf-8'),
+      `Update app ${updatedApp.name}`
+    );
+    res.json({ app: updatedApp, githubSync });
   });
 
   // Track download count
@@ -772,7 +944,7 @@ async function startServer() {
   });
 
   // Delete custom uploaded app (Admin only)
-  app.delete('/api/apps/:id', requireAdmin, (req, res) => {
+  app.delete('/api/apps/:id', requireAdmin, async (req, res) => {
     const { id } = req.params;
     const apps = readApps();
     const target = apps.find((a) => a.id === id);
@@ -782,6 +954,7 @@ async function startServer() {
     }
 
     // Remove local uploaded file if present in public/apk or uploads
+    let apkFileToDeleteFromGitHub: string | null = null;
     if (
       target.downloadUrl.startsWith('./apk/') ||
       target.downloadUrl.startsWith('/apk/')
@@ -789,7 +962,9 @@ async function startServer() {
       const filePart = decodeURIComponent(
         target.downloadUrl.replace(/^\.?\/apk\//, '')
       );
-      const safePath = path.resolve(APK_DIR, path.basename(filePart));
+      const baseFile = path.basename(filePart);
+      apkFileToDeleteFromGitHub = `public/apk/${baseFile}`;
+      const safePath = path.resolve(APK_DIR, baseFile);
       if (
         safePath.startsWith(APK_DIR + path.sep) &&
         fs.existsSync(safePath)
@@ -819,7 +994,20 @@ async function startServer() {
 
     const next = apps.filter((a) => a.id !== id);
     writeApps(next);
-    res.json({ success: true });
+
+    if (apkFileToDeleteFromGitHub) {
+      await deleteFileFromGitHub(
+        apkFileToDeleteFromGitHub,
+        `Remove APK for ${target.name}`
+      );
+    }
+    const githubSync = await syncFileToGitHub(
+      'public/apps.json',
+      Buffer.from(JSON.stringify(next, null, 2) + '\n', 'utf-8'),
+      `Delete app ${target.name}`
+    );
+
+    res.json({ success: true, githubSync });
   });
 
   // GitHub Releases fetcher proxy (Admin only)

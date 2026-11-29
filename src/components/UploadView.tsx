@@ -27,7 +27,9 @@ interface UploadViewProps {
   allApps: AppItem[];
   isStaticMode?: boolean;
   adminToken?: string | null;
-  onAppCreated: (app: AppItem) => void;
+  localOnlyIds?: Set<string>;
+  onOpenSyncModal?: () => void;
+  onAppCreated: (app: AppItem, meta?: { githubSynced?: boolean }) => void;
   onEditApp: (app: AppItem) => void;
   onDeleteApp: (app: AppItem) => void;
   onDownloadApp: (app: AppItem) => void;
@@ -40,6 +42,8 @@ export const UploadView: React.FC<UploadViewProps> = ({
   allApps,
   isStaticMode = false,
   adminToken,
+  localOnlyIds,
+  onOpenSyncModal,
   onAppCreated,
   onEditApp,
   onDeleteApp,
@@ -200,6 +204,8 @@ export const UploadView: React.FC<UploadViewProps> = ({
     try {
       let createdApp: AppItem | null = null;
 
+      let githubSynced = false;
+
       if (!isStaticMode) {
         const res = await fetch('/api/apps', {
           method: 'POST',
@@ -228,6 +234,7 @@ export const UploadView: React.FC<UploadViewProps> = ({
             throw new Error(data.error || 'Không thể lưu ứng dụng.');
           }
           createdApp = data.app as AppItem;
+          githubSynced = Boolean(data.githubSync?.synced);
         }
       }
 
@@ -255,11 +262,13 @@ export const UploadView: React.FC<UploadViewProps> = ({
         saveAppLocal(createdApp);
       }
 
-      onAppCreated(createdApp);
+      onAppCreated(createdApp, { githubSynced });
       setSuccessMsg(
         isStaticMode
-          ? `Đã thêm "${createdApp.name}" (bấm "Xuất apps.json" nếu muốn lưu vào repo GitHub).`
-          : `Đã thêm "${createdApp.name}" vào kho ứng dụng!`
+          ? `Đã lưu "${createdApp.name}" trên máy này. Cập nhật public/apps.json trên GitHub để mọi người đều thấy.`
+          : githubSynced
+            ? `Đã thêm "${createdApp.name}" và tự động đồng bộ lên GitHub Repo!`
+            : `Đã thêm "${createdApp.name}" vào kho ứng dụng!`
       );
       setName('');
       setIconText('');
@@ -308,11 +317,11 @@ export const UploadView: React.FC<UploadViewProps> = ({
             </div>
             <button
               type="button"
-              onClick={handleExportJson}
+              onClick={onOpenSyncModal || handleExportJson}
               className="bg-white/15 hover:bg-white/25 text-white text-xs font-medium px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors whitespace-nowrap"
             >
               <FileCode2 className="w-3.5 h-3.5" />
-              <span>Xuất apps.json</span>
+              <span>{onOpenSyncModal ? 'Đồng bộ Repo' : 'Xuất apps.json'}</span>
             </button>
           </header>
 
@@ -773,6 +782,12 @@ export const UploadView: React.FC<UploadViewProps> = ({
                       </h3>
                       <p className="text-xs text-slate-500 truncate tabular-nums">
                         {app.version} · {app.category}
+                        {localOnlyIds?.has(app.id) ? (
+                          <span className="text-amber-700 font-semibold">
+                            {' '}
+                            · Chưa lên repo
+                          </span>
+                        ) : null}
                       </p>
                     </div>
                   </div>

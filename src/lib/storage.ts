@@ -34,10 +34,53 @@ export async function isBackendAvailable(): Promise<boolean> {
   }
 }
 
-export async function loadAppsHybrid(): Promise<{
+export interface GitHubRepoRef {
+  owner: string;
+  repo: string;
+}
+
+export function detectGitHubRepoFromLocation(): GitHubRepoRef | null {
+  if (typeof window === 'undefined') return null;
+  const host = window.location.hostname.toLowerCase();
+  if (host.endsWith('.github.io')) {
+    const owner = host.slice(0, -'.github.io'.length);
+    const segments = window.location.pathname.split('/').filter(Boolean);
+    const repo = segments[0];
+    if (owner && repo) {
+      return { owner, repo };
+    }
+  }
+  return null;
+}
+
+export function getRepoEditAppsUrl(): string {
+  const detected = detectGitHubRepoFromLocation();
+  const owner = detected?.owner || 'ahihibebe';
+  const repo = detected?.repo || 'tapp';
+  return `https://github.com/${owner}/${repo}/edit/main/public/apps.json`;
+}
+
+export function buildShareableAppsJson(apps: AppItem[]): {
+  json: string;
+  excludedLocalApkCount: number;
+} {
+  const shareable = apps.filter(
+    (app) => !app.downloadUrl.startsWith('idb://') && !app.downloadUrl.startsWith('blob:')
+  );
+  return {
+    json: JSON.stringify(shareable, null, 2) + '\n',
+    excludedLocalApkCount: apps.length - shareable.length,
+  };
+}
+
+export interface HybridLoadResult {
   apps: AppItem[];
   isStaticMode: boolean;
-}> {
+  localOnlyIds: string[];
+  unsyncedCount: number;
+}
+
+export async function loadAppsHybrid(): Promise<HybridLoadResult> {
   // 1. Try Node/Express backend first
   try {
     const res = await fetch('/api/apps', { cache: 'no-store' });
@@ -45,37 +88,95 @@ export async function loadAppsHybrid(): Promise<{
     if (res.ok && ct.includes('application/json')) {
       const data = await res.json();
       if (data && Array.isArray(data.apps)) {
-        return { apps: data.apps, isStaticMode: false };
+        return {
+          apps: data.apps,
+          isStaticMode: false,
+          localOnlyIds: [],
+          unsyncedCount: 0,
+        };
       }
     }
   } catch {
     // Fall through to static GitHub Pages mode
   }
 
-  // 2. Static GitHub Pages mode: load ./apps.json + merge localStorage
+  // 2. Static GitHub Pages mode: prefer live GitHub raw public/apps.json, fallback to ./apps.json
   let baseApps: AppItem[] = [...DEFAULT_APPS];
-  try {
-    const res = await fetch('./apps.json', { cache: 'no-store' });
-    const ct = res.headers.get('content-type') || '';
-    if (res.ok && ct.includes('application/json')) {
-      const parsed = await res.json();
-      if (Array.isArray(parsed)) {
-        baseApps = parsed;
+  let loadedFromRepo = false;
+
+  const ghRepo = detectGitHubRepoFromLocation();
+  if (ghRepo) {
+    const rawCandidates = [
+      `https://raw.githubusercontent.com/${ghRepo.owner}/${ghRepo.repo}/main/public/apps.json?t=${Date.now()}`,
+      `https://raw.githubusercontent.com/${ghRepo.owner}/${ghRepo.repo}/main/apps.json?t=${Date.now()}`,
+    ];
+    for (const rawUrl of rawCandidates) {
+      try {
+        const res = await fetch(rawUrl, { cache: 'no-store' });
+        if (res.ok) {
+          const parsed = await res.json();
+          if (Array.isArray(parsed) && (parsed.length > 0 || !loadedFromRepo)) {
+            baseApps = parsed;
+            loadedFromRepo = true;
+            if (parsed.length > 0) break;
+          }
+        }
+      } catch {
+        // try next candidate
       }
     }
-  } catch {
-    // Use DEFAULT_APPS fallback
   }
 
-  const customApps = readJsonStorage<AppItem[]>(CUSTOM_APPS_KEY, []);
-  const deletedIds = new Set(readJsonStorage<string[]>(DELETED_IDS_KEY, []));
+  if (!loadedFromRepo) {
+    try {
+      const res = await fetch(`./apps.json?t=${Date.now()}`, { cache: 'no-store' });
+      const ct = res.headers.get('content-type') || '';
+      if (res.ok && ct.includes('application/json')) {
+        const parsed = await res.json();
+        if (Array.isArray(parsed)) {
+          baseApps = parsed;
+        }
+      }
+    } catch {
+      // Use DEFAULT_APPS fallback
+    }
+  }
+
+  const baseById = new Map<string, AppItem>(baseApps.map((app) => [app.id, app]));
+
+  // Prune localStorage items that already match the repo file
+  const rawCustomApps = readJsonStorage<AppItem[]>(CUSTOM_APPS_KEY, []);
+  const pendingCustomApps = rawCustomApps.filter((localApp) => {
+    const repoMatch = baseById.get(localApp.id);
+    if (!repoMatch) return true;
+    return (
+      repoMatch.name !== localApp.name ||
+      repoMatch.version !== localApp.version ||
+      repoMatch.downloadUrl !== localApp.downloadUrl ||
+      repoMatch.category !== localApp.category ||
+      repoMatch.platform !== localApp.platform ||
+      repoMatch.tag !== localApp.tag ||
+      repoMatch.description !== localApp.description
+    );
+  });
+  if (pendingCustomApps.length !== rawCustomApps.length) {
+    writeJsonStorage(CUSTOM_APPS_KEY, pendingCustomApps);
+  }
+
+  const rawDeletedIds = readJsonStorage<string[]>(DELETED_IDS_KEY, []);
+  const pendingDeletedIds = rawDeletedIds.filter((id) => baseById.has(id));
+  if (pendingDeletedIds.length !== rawDeletedIds.length) {
+    writeJsonStorage(DELETED_IDS_KEY, pendingDeletedIds);
+  }
+
+  const deletedIds = new Set(pendingDeletedIds);
   const downloadCounts = readJsonStorage<Record<string, number>>(
     DOWNLOAD_COUNTS_KEY,
     {}
   );
 
   const seenIds = new Set<string>();
-  const merged = [...customApps, ...baseApps]
+  const merged = [...pendingCustomApps, ...baseApps]
     .filter((app) => {
       if (deletedIds.has(app.id) || seenIds.has(app.id)) return false;
       seenIds.add(app.id);
@@ -86,12 +187,21 @@ export async function loadAppsHybrid(): Promise<{
       downloads: downloadCounts[app.id] ?? app.downloads ?? 0,
     }));
 
-  return { apps: merged, isStaticMode: true };
+  const localOnlyIds = pendingCustomApps.map((a) => a.id);
+  const unsyncedCount = pendingCustomApps.length + pendingDeletedIds.length;
+
+  return {
+    apps: merged,
+    isStaticMode: true,
+    localOnlyIds,
+    unsyncedCount,
+  };
 }
 
 export function saveAppLocal(app: AppItem): void {
   const current = readJsonStorage<AppItem[]>(CUSTOM_APPS_KEY, []);
-  writeJsonStorage(CUSTOM_APPS_KEY, [app, ...current]);
+  const filtered = current.filter((a) => a.id !== app.id);
+  writeJsonStorage(CUSTOM_APPS_KEY, [app, ...filtered]);
 }
 
 export function updateAppLocal(updated: AppItem): void {
@@ -113,9 +223,11 @@ export function deleteAppLocal(id: string): void {
     CUSTOM_APPS_KEY,
     current.filter((a) => a.id !== id)
   );
-  const deletedIds = readJsonStorage<string[]>(DELETED_IDS_KEY, []);
-  if (!deletedIds.includes(id)) {
-    writeJsonStorage(DELETED_IDS_KEY, [...deletedIds, id]);
+  if (!target) {
+    const deletedIds = readJsonStorage<string[]>(DELETED_IDS_KEY, []);
+    if (!deletedIds.includes(id)) {
+      writeJsonStorage(DELETED_IDS_KEY, [...deletedIds, id]);
+    }
   }
 }
 

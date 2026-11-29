@@ -1,10 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  CloudUpload,
   Loader2,
   LogOut,
   PackageSearch,
   Plus,
+  RefreshCw,
   Search,
   Shield,
   ShieldCheck,
@@ -15,6 +17,7 @@ import { AppDetailSheet } from './components/AppDetailSheet';
 import { BottomNav } from './components/BottomNav';
 import { CategoryCard } from './components/CategoryCard';
 import { EditAppModal } from './components/EditAppModal';
+import { RepoSyncModal } from './components/RepoSyncModal';
 import { UploadView } from './components/UploadView';
 import { getLocalApkFile } from './lib/idbFiles';
 import {
@@ -34,6 +37,10 @@ export default function App() {
   const [apps, setApps] = useState<AppItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [isStaticMode, setIsStaticMode] = useState(false);
+  const [localOnlyIds, setLocalOnlyIds] = useState<Set<string>>(new Set());
+  const [unsyncedCount, setUnsyncedCount] = useState(0);
+  const [showSyncModal, setShowSyncModal] = useState(false);
+  const [refreshingApps, setRefreshingApps] = useState(false);
   const [activeTab, setActiveTab] = useState<MainTab>('home');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedApp, setSelectedApp] = useState<AppItem | null>(null);
@@ -55,7 +62,27 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [toastMsg]);
 
-  // Fetch apps from backend or static ./apps.json + localStorage
+  const refreshFromRepo = useCallback(async (silent = false) => {
+    setRefreshingApps(true);
+    try {
+      const result = await loadAppsHybrid();
+      setApps(result.apps);
+      setIsStaticMode(result.isStaticMode);
+      setLocalOnlyIds(new Set(result.localOnlyIds));
+      setUnsyncedCount(result.unsyncedCount);
+      if (!silent) {
+        showToast(
+          result.unsyncedCount === 0
+            ? 'Đã đồng bộ danh sách mới nhất từ Repo'
+            : `Vẫn còn ${result.unsyncedCount} thay đổi chưa cập nhật lên Repo`
+        );
+      }
+    } finally {
+      setRefreshingApps(false);
+    }
+  }, []);
+
+  // Fetch apps from backend or static ./apps.json + live GitHub raw
   useEffect(() => {
     let active = true;
     loadAppsHybrid()
@@ -63,6 +90,8 @@ export default function App() {
         if (active) {
           setApps(result.apps);
           setIsStaticMode(result.isStaticMode);
+          setLocalOnlyIds(new Set(result.localOnlyIds));
+          setUnsyncedCount(result.unsyncedCount);
         }
       })
       .finally(() => {
@@ -310,7 +339,9 @@ export default function App() {
       deleteAppLocal(app.id);
       setApps((prev) => prev.filter((item) => item.id !== app.id));
       if (selectedApp?.id === app.id) setSelectedApp(null);
-      showToast(`Đã xóa ${app.name}`);
+      await refreshFromRepo(true);
+      setShowSyncModal(true);
+      showToast(`Đã xóa ${app.name} — hãy đồng bộ public/apps.json lên GitHub`);
       return;
     }
 
@@ -328,17 +359,38 @@ export default function App() {
         return;
       }
       if (!res.ok) throw new Error('Delete failed');
+      const data = (await res.json()) as {
+        githubSync?: { enabled?: boolean; synced?: boolean };
+      };
       setApps((prev) => prev.filter((item) => item.id !== app.id));
       if (selectedApp?.id === app.id) setSelectedApp(null);
-      showToast(`Đã xóa ${app.name}`);
+      showToast(
+        data.githubSync?.synced
+          ? `Đã xóa ${app.name} và đồng bộ lên GitHub Repo`
+          : `Đã xóa ${app.name}`
+      );
     } catch {
       showToast('Không thể xóa ứng dụng');
     }
   };
 
-  const handleAppCreated = (newApp: AppItem) => {
+  const handleAppCreated = (
+    newApp: AppItem,
+    meta?: { githubSynced?: boolean }
+  ) => {
     setApps((prev) => [newApp, ...prev]);
-    showToast(`Đã thêm ${newApp.name}`);
+    if (isStaticMode) {
+      setLocalOnlyIds((prev) => new Set(prev).add(newApp.id));
+      setUnsyncedCount((c) => c + 1);
+      setShowSyncModal(true);
+      showToast(`Đã lưu ${newApp.name} trên máy — hãy đồng bộ lên Repo`);
+    } else {
+      showToast(
+        meta?.githubSynced
+          ? `Đã thêm ${newApp.name} và đồng bộ lên GitHub Repo`
+          : `Đã thêm ${newApp.name}`
+      );
+    }
   };
 
   const handleAppUpdated = (updatedApp: AppItem) => {
@@ -348,7 +400,14 @@ export default function App() {
     if (selectedApp?.id === updatedApp.id) {
       setSelectedApp(updatedApp);
     }
-    showToast(`Đã cập nhật ${updatedApp.name}`);
+    if (isStaticMode) {
+      setLocalOnlyIds((prev) => new Set(prev).add(updatedApp.id));
+      setUnsyncedCount((c) => Math.max(1, c));
+      setShowSyncModal(true);
+      showToast(`Đã cập nhật ${updatedApp.name} — hãy đồng bộ lên Repo`);
+    } else {
+      showToast(`Đã cập nhật ${updatedApp.name}`);
+    }
   };
 
   const getTabHeading = () => {
@@ -462,6 +521,39 @@ export default function App() {
 
       {/* Main Content */}
       <main className="max-w-6xl mx-auto px-3 sm:px-5 pt-4 sm:pt-6 space-y-5">
+        {isAdmin && isStaticMode && unsyncedCount > 0 ? (
+          <div className="rounded-2xl bg-amber-50 border border-amber-200 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="text-xs text-amber-950 leading-relaxed">
+              <strong>{unsyncedCount} thay đổi chưa đồng bộ lên Repo:</strong>{' '}
+              Liên kết mới hiện chỉ hiển thị trên máy này. Cập nhật{' '}
+              <code>public/apps.json</code> trên GitHub để chia sẻ cho mọi người.
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  void refreshFromRepo(false);
+                }}
+                disabled={refreshingApps}
+                className="h-9 px-3 rounded-xl border border-amber-300 bg-white hover:bg-amber-100 text-amber-900 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-60"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${refreshingApps ? 'animate-spin' : ''}`}
+                />
+                <span>Làm mới</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowSyncModal(true)}
+                className="h-9 px-3.5 rounded-xl bg-[#0d47a1] hover:bg-[#1565c0] text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs transition-colors"
+              >
+                <CloudUpload className="w-3.5 h-3.5" />
+                <span>Đồng bộ GitHub</span>
+              </button>
+            </div>
+          </div>
+        ) : null}
+
         {/* Contextual Section Title for Mobile / TV tabs */}
         {activeTab === 'mobile' || activeTab === 'tv' ? (
           <div className="flex items-center justify-between gap-3 px-1">
@@ -483,6 +575,10 @@ export default function App() {
             allApps={apps}
             isStaticMode={isStaticMode}
             adminToken={adminToken}
+            localOnlyIds={localOnlyIds}
+            onOpenSyncModal={
+              isStaticMode ? () => setShowSyncModal(true) : undefined
+            }
             onAppCreated={handleAppCreated}
             onEditApp={setEditingApp}
             onDeleteApp={handleDeleteApp}
@@ -535,6 +631,7 @@ export default function App() {
                 title="ĐỀ XUẤT"
                 apps={[featuredApp]}
                 isAdmin={isAdmin}
+                localOnlyIds={localOnlyIds}
                 onDownload={handleDirectDownload}
                 onSelectApp={setSelectedApp}
                 onCopyLink={handleCopyLink}
@@ -553,6 +650,7 @@ export default function App() {
                   title={group.title}
                   apps={group.apps}
                   isAdmin={isAdmin}
+                  localOnlyIds={localOnlyIds}
                   onDownload={handleDirectDownload}
                   onSelectApp={setSelectedApp}
                   onCopyLink={handleCopyLink}
@@ -625,6 +723,16 @@ export default function App() {
           setAdminToken(token);
           showToast('Đã mở khóa quyền Admin');
         }}
+      />
+
+      {/* GitHub Repo Sync Modal (Static Mode) */}
+      <RepoSyncModal
+        open={showSyncModal}
+        apps={apps}
+        unsyncedCount={unsyncedCount}
+        refreshing={refreshingApps}
+        onClose={() => setShowSyncModal(false)}
+        onRefreshFromRepo={() => refreshFromRepo(false)}
       />
     </div>
   );

@@ -18,6 +18,7 @@ interface CategoryCardProps {
   title: string;
   apps: AppItem[];
   isAdmin?: boolean;
+  localOnlyIds?: Set<string>;
   onDownload: (app: AppItem) => void;
   onSelectApp: (app: AppItem) => void;
   onCopyLink: (app: AppItem) => void;
@@ -46,6 +47,7 @@ function getPlatformLabel(platform: AppItem['platform']): string {
 export const AppRow: React.FC<{
   app: AppItem;
   isAdmin?: boolean;
+  isLocalOnly?: boolean;
   onDownload: (app: AppItem) => void;
   onSelectApp: (app: AppItem) => void;
   onCopyLink: (app: AppItem) => void;
@@ -55,6 +57,7 @@ export const AppRow: React.FC<{
 }> = ({
   app,
   isAdmin = false,
+  isLocalOnly = false,
   onDownload,
   onSelectApp,
   onCopyLink,
@@ -131,6 +134,14 @@ export const AppRow: React.FC<{
                 <span className="text-slate-600">{getPlatformLabel(app.platform)}</span>
               </>
             ) : null}
+            {isLocalOnly ? (
+              <>
+                <span aria-hidden="true"> · </span>
+                <span className="text-amber-700 font-semibold">
+                  Chỉ máy này (chưa lên repo)
+                </span>
+              </>
+            ) : null}
           </p>
         </div>
       </div>
@@ -192,6 +203,7 @@ export const CategoryCard: React.FC<CategoryCardProps> = ({
   title,
   apps,
   isAdmin = false,
+  localOnlyIds,
   onDownload,
   onSelectApp,
   onCopyLink,
@@ -211,6 +223,7 @@ export const CategoryCard: React.FC<CategoryCardProps> = ({
               key={app.id}
               app={app}
               isAdmin={isAdmin}
+              isLocalOnly={Boolean(localOnlyIds?.has(app.id))}
               onDownload={onDownload}
               onSelectApp={onSelectApp}
               onCopyLink={onCopyLink}
@@ -246,6 +259,7 @@ export const CategoryCard: React.FC<CategoryCardProps> = ({
             key={app.id}
             app={app}
             isAdmin={isAdmin}
+            isLocalOnly={Boolean(localOnlyIds?.has(app.id))}
             onDownload={onDownload}
             onSelectApp={onSelectApp}
             onCopyLink={onCopyLink}
