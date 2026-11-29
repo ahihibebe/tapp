@@ -10,8 +10,8 @@ import {
 import { AppDetailSheet } from './components/AppDetailSheet';
 import { BottomNav } from './components/BottomNav';
 import { CategoryCard } from './components/CategoryCard';
+import { EditAppModal } from './components/EditAppModal';
 import { UploadView } from './components/UploadView';
-import { DEFAULT_APPS } from './data/defaultApps';
 import {
   deleteAppLocal,
   incrementDownloadLocal,
@@ -26,12 +26,13 @@ interface CategoryGroup {
 }
 
 export default function App() {
-  const [apps, setApps] = useState<AppItem[]>(DEFAULT_APPS);
+  const [apps, setApps] = useState<AppItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [isStaticMode, setIsStaticMode] = useState(false);
   const [activeTab, setActiveTab] = useState<MainTab>('home');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedApp, setSelectedApp] = useState<AppItem | null>(null);
+  const [editingApp, setEditingApp] = useState<AppItem | null>(null);
   const [onlineCount, setOnlineCount] = useState<number>(1);
   const [toastMsg, setToastMsg] = useState<string>('');
 
@@ -159,11 +160,7 @@ export default function App() {
 
   const featuredApp = useMemo(() => {
     if (activeTab !== 'home' || searchQuery.trim()) return null;
-    return (
-      apps.find((a) => a.featured) ||
-      apps.find((a) => a.isCustom) ||
-      null
-    );
+    return apps.find((a) => a.featured) || null;
   }, [apps, activeTab, searchQuery]);
 
   const groupedCategories = useMemo<CategoryGroup[]>(() => {
@@ -255,6 +252,16 @@ export default function App() {
   const handleAppCreated = (newApp: AppItem) => {
     setApps((prev) => [newApp, ...prev]);
     showToast(`Đã thêm ${newApp.name}`);
+  };
+
+  const handleAppUpdated = (updatedApp: AppItem) => {
+    setApps((prev) =>
+      prev.map((item) => (item.id === updatedApp.id ? updatedApp : item))
+    );
+    if (selectedApp?.id === updatedApp.id) {
+      setSelectedApp(updatedApp);
+    }
+    showToast(`Đã cập nhật ${updatedApp.name}`);
   };
 
   const getTabHeading = () => {
@@ -356,6 +363,7 @@ export default function App() {
             allApps={apps}
             isStaticMode={isStaticMode}
             onAppCreated={handleAppCreated}
+            onEditApp={setEditingApp}
             onDeleteApp={handleDeleteApp}
             onDownloadApp={handleDirectDownload}
           />
@@ -368,10 +376,14 @@ export default function App() {
           <div className="rounded-2xl bg-white border border-slate-200 p-10 text-center">
             <PackageSearch className="w-10 h-10 text-slate-300 mx-auto mb-2.5" />
             <p className="text-sm font-semibold text-slate-800">
-              Không tìm thấy ứng dụng phù hợp
+              {searchQuery
+                ? 'Không tìm thấy ứng dụng phù hợp'
+                : 'Chưa có ứng dụng nào được tải lên'}
             </p>
             <p className="text-xs text-slate-500 mt-1">
-              Thử từ khóa khác hoặc tự tải lên tệp APK mới trong mục Tải lên.
+              {searchQuery
+                ? 'Thử từ khóa khác hoặc tải lên ứng dụng mới trong mục Tải lên.'
+                : 'Hãy thêm tệp .APK, kho GitHub hoặc liên kết tải trực tiếp ở mục Tải lên.'}
             </p>
             {searchQuery ? (
               <button
@@ -381,11 +393,20 @@ export default function App() {
               >
                 Xóa bộ lọc
               </button>
-            ) : null}
+            ) : (
+              <button
+                type="button"
+                onClick={() => setActiveTab('upload')}
+                className="mt-4 inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#0d47a1] hover:bg-[#1565c0] text-white text-xs font-semibold transition-colors"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Tải lên ứng dụng</span>
+              </button>
+            )}
           </div>
         ) : (
           <div className="space-y-5">
-            {/* Standalone Featured Top Card (matches screenshot top row) */}
+            {/* Standalone Featured Top Card */}
             {featuredApp ? (
               <CategoryCard
                 title="ĐỀ XUẤT"
@@ -393,6 +414,8 @@ export default function App() {
                 onDownload={handleDirectDownload}
                 onSelectApp={setSelectedApp}
                 onCopyLink={handleCopyLink}
+                onEditApp={setEditingApp}
+                onDeleteApp={handleDeleteApp}
                 showPlatformText={true}
                 standalone={true}
               />
@@ -408,6 +431,8 @@ export default function App() {
                   onDownload={handleDirectDownload}
                   onSelectApp={setSelectedApp}
                   onCopyLink={handleCopyLink}
+                  onEditApp={setEditingApp}
+                  onDeleteApp={handleDeleteApp}
                   showPlatformText={activeTab === 'home'}
                 />
               ))}
@@ -416,7 +441,7 @@ export default function App() {
         )}
       </main>
 
-      {/* Live Online Counter Pill (matches screenshot bottom-right above nav bar) */}
+      {/* Live Online Counter Pill */}
       <div
         className="fixed bottom-[74px] right-4 z-30 bg-[#16a34a] text-white px-3.5 py-1.5 rounded-full shadow-md flex items-center gap-2 text-xs font-bold tabular-nums select-none"
         aria-label={`${onlineCount} người đang trực tuyến`}
@@ -441,7 +466,20 @@ export default function App() {
         onClose={() => setSelectedApp(null)}
         onDownload={handleDirectDownload}
         onCopyLink={handleCopyLink}
+        onEdit={(app) => {
+          setSelectedApp(null);
+          setEditingApp(app);
+        }}
         onDelete={handleDeleteApp}
+      />
+
+      {/* Edit App Modal */}
+      <EditAppModal
+        app={editingApp}
+        existingCategories={existingCategories}
+        isStaticMode={isStaticMode}
+        onClose={() => setEditingApp(null)}
+        onSaved={handleAppUpdated}
       />
     </div>
   );

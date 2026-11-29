@@ -58,7 +58,7 @@ export async function loadAppsHybrid(): Promise<{
     const ct = res.headers.get('content-type') || '';
     if (res.ok && ct.includes('application/json')) {
       const parsed = await res.json();
-      if (Array.isArray(parsed) && parsed.length > 0) {
+      if (Array.isArray(parsed)) {
         baseApps = parsed;
       }
     }
@@ -73,8 +73,13 @@ export async function loadAppsHybrid(): Promise<{
     {}
   );
 
+  const seenIds = new Set<string>();
   const merged = [...customApps, ...baseApps]
-    .filter((app) => !deletedIds.has(app.id))
+    .filter((app) => {
+      if (deletedIds.has(app.id) || seenIds.has(app.id)) return false;
+      seenIds.add(app.id);
+      return true;
+    })
     .map((app) => ({
       ...app,
       downloads: downloadCounts[app.id] ?? app.downloads ?? 0,
@@ -86,6 +91,15 @@ export async function loadAppsHybrid(): Promise<{
 export function saveAppLocal(app: AppItem): void {
   const current = readJsonStorage<AppItem[]>(CUSTOM_APPS_KEY, []);
   writeJsonStorage(CUSTOM_APPS_KEY, [app, ...current]);
+}
+
+export function updateAppLocal(updated: AppItem): void {
+  const current = readJsonStorage<AppItem[]>(CUSTOM_APPS_KEY, []);
+  const exists = current.some((a) => a.id === updated.id);
+  const next = exists
+    ? current.map((a) => (a.id === updated.id ? updated : a))
+    : [updated, ...current];
+  writeJsonStorage(CUSTOM_APPS_KEY, next);
 }
 
 export function deleteAppLocal(id: string): void {

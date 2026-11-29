@@ -7,6 +7,8 @@ import {
   LayoutGrid,
   Link2,
   Package,
+  Pencil,
+  Trash2,
   Tv,
   Youtube,
 } from 'lucide-react';
@@ -18,6 +20,8 @@ interface CategoryCardProps {
   onDownload: (app: AppItem) => void;
   onSelectApp: (app: AppItem) => void;
   onCopyLink: (app: AppItem) => void;
+  onEditApp: (app: AppItem) => void;
+  onDeleteApp: (app: AppItem) => void;
   showPlatformText?: boolean;
   standalone?: boolean;
 }
@@ -43,8 +47,18 @@ export const AppRow: React.FC<{
   onDownload: (app: AppItem) => void;
   onSelectApp: (app: AppItem) => void;
   onCopyLink: (app: AppItem) => void;
+  onEditApp: (app: AppItem) => void;
+  onDeleteApp: (app: AppItem) => void;
   showPlatformText?: boolean;
-}> = ({ app, onDownload, onSelectApp, onCopyLink, showPlatformText = true }) => {
+}> = ({
+  app,
+  onDownload,
+  onSelectApp,
+  onCopyLink,
+  onEditApp,
+  onDeleteApp,
+  showPlatformText = true,
+}) => {
   const [copied, setCopied] = useState(false);
 
   const handleCopy = (e: React.MouseEvent) => {
@@ -59,6 +73,16 @@ export const AppRow: React.FC<{
     onDownload(app);
   };
 
+  const handleEdit = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    onEditApp(app);
+  };
+
+  const handleDelete = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    onDeleteApp(app);
+  };
+
   return (
     <div
       onClick={() => onSelectApp(app)}
@@ -70,7 +94,7 @@ export const AppRow: React.FC<{
           onSelectApp(app);
         }
       }}
-      className="flex items-center justify-between gap-3 px-4 py-3.5 hover:bg-slate-50/90 active:bg-slate-100/80 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600"
+      className="flex items-center justify-between gap-2.5 px-3.5 sm:px-4 py-3.5 hover:bg-slate-50/90 active:bg-slate-100/80 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600"
     >
       <div className="flex items-center gap-3 min-w-0 flex-1">
         <div
@@ -108,18 +132,38 @@ export const AppRow: React.FC<{
         </div>
       </div>
 
-      <div className="flex items-center gap-2 shrink-0">
+      <div className="flex items-center gap-1.5 shrink-0">
+        <button
+          type="button"
+          onClick={handleEdit}
+          title="Chỉnh sửa ứng dụng"
+          aria-label={`Sửa ${app.name}`}
+          className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-xl border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-200 text-slate-600 hover:text-blue-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+        >
+          <Pencil className="w-3.5 h-3.5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={handleDelete}
+          title="Xóa ứng dụng"
+          aria-label={`Xóa ${app.name}`}
+          className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-600 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+        </button>
+
         <button
           type="button"
           onClick={handleCopy}
           title="Sao chép liên kết tải trực tiếp"
           aria-label={`Sao chép liên kết ${app.name}`}
-          className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-slate-900 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+          className="hidden sm:flex min-w-[36px] min-h-[36px] items-center justify-center rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-slate-900 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
         >
           {copied ? (
-            <Check className="w-4 h-4 text-emerald-600" />
+            <Check className="w-3.5 h-3.5 text-emerald-600" />
           ) : (
-            <Link2 className="w-4 h-4" />
+            <Link2 className="w-3.5 h-3.5" />
           )}
         </button>
 
@@ -127,7 +171,7 @@ export const AppRow: React.FC<{
           type="button"
           onClick={handleDirectDownload}
           aria-label={`Tải trực tiếp ${app.name}`}
-          className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#16a34a] hover:bg-[#15803d] active:scale-[0.97] text-white font-semibold text-xs flex items-center gap-1.5 shadow-xs transition-all whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-emerald-600"
+          className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#16a34a] hover:bg-[#15803d] active:scale-[0.97] text-white font-semibold text-xs flex items-center gap-1.5 shadow-xs transition-all whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-emerald-600"
         >
           <Download className="w-3.5 h-3.5 stroke-[2.5]" />
           <span>Tải</span>
@@ -143,6 +187,8 @@ export const CategoryCard: React.FC<CategoryCardProps> = ({
   onDownload,
   onSelectApp,
   onCopyLink,
+  onEditApp,
+  onDeleteApp,
   showPlatformText = true,
   standalone = false,
 }) => {
@@ -159,6 +205,8 @@ export const CategoryCard: React.FC<CategoryCardProps> = ({
               onDownload={onDownload}
               onSelectApp={onSelectApp}
               onCopyLink={onCopyLink}
+              onEditApp={onEditApp}
+              onDeleteApp={onDeleteApp}
               showPlatformText={showPlatformText}
             />
           ))}
@@ -191,6 +239,8 @@ export const CategoryCard: React.FC<CategoryCardProps> = ({
             onDownload={onDownload}
             onSelectApp={onSelectApp}
             onCopyLink={onCopyLink}
+            onEditApp={onEditApp}
+            onDeleteApp={onDeleteApp}
             showPlatformText={showPlatformText}
           />
         ))}

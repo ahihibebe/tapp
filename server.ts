@@ -29,7 +29,7 @@ function readApps(): AppItem[] {
   try {
     const raw = fs.readFileSync(APPS_FILE, 'utf-8');
     const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length > 0) {
+    if (Array.isArray(parsed)) {
       return parsed;
     }
   } catch {
@@ -244,6 +244,101 @@ async function startServer() {
     writeApps(apps);
 
     res.status(201).json({ app: newApp });
+  });
+
+  // Update an existing app
+  app.put('/api/apps/:id', (req, res) => {
+    const { id } = req.params;
+    const apps = readApps();
+    const index = apps.findIndex((a) => a.id === id);
+    if (index === -1) {
+      res.status(404).json({ error: 'Không tìm thấy ứng dụng.' });
+      return;
+    }
+
+    const body = req.body || {};
+    const existing = apps[index];
+
+    const name =
+      typeof body.name === 'string' && body.name.trim()
+        ? body.name.trim()
+        : '';
+    if (!name) {
+      res.status(400).json({ error: 'Vui lòng nhập tên ứng dụng.' });
+      return;
+    }
+
+    const downloadUrl =
+      typeof body.downloadUrl === 'string' ? body.downloadUrl.trim() : '';
+    if (!downloadUrl || !isSafeDownloadUrl(downloadUrl)) {
+      res.status(400).json({ error: 'Liên kết tải xuống không hợp lệ.' });
+      return;
+    }
+
+    const rawVersion =
+      typeof body.version === 'string' && body.version.trim()
+        ? body.version.trim()
+        : existing.version;
+    const version = rawVersion.startsWith('v') ? rawVersion : `v${rawVersion}`;
+
+    const category =
+      typeof body.category === 'string' && body.category.trim()
+        ? body.category.trim().toUpperCase()
+        : existing.category;
+
+    const platform =
+      body.platform === 'mobile' ||
+      body.platform === 'tv' ||
+      body.platform === 'both'
+        ? body.platform
+        : existing.platform;
+
+    const tag =
+      body.tag === 'Miễn phí' ||
+      body.tag === 'MOD' ||
+      body.tag === 'Open Source'
+        ? body.tag
+        : existing.tag;
+
+    const iconColor =
+      typeof body.iconColor === 'string' &&
+      /^#[0-9a-fA-F]{6}$/.test(body.iconColor)
+        ? body.iconColor
+        : existing.iconColor;
+
+    const iconTextRaw =
+      typeof body.iconText === 'string' && body.iconText.trim()
+        ? body.iconText.trim()
+        : name.slice(0, 2);
+    const iconText = iconTextRaw.slice(0, 2).toUpperCase();
+
+    const fileSize =
+      typeof body.fileSize === 'string'
+        ? body.fileSize.trim() || undefined
+        : existing.fileSize;
+
+    const description =
+      typeof body.description === 'string'
+        ? body.description.trim() || undefined
+        : existing.description;
+
+    const updatedApp: AppItem = {
+      ...existing,
+      name,
+      version,
+      category,
+      platform,
+      tag,
+      iconColor,
+      iconText,
+      downloadUrl,
+      fileSize,
+      description,
+    };
+
+    apps[index] = updatedApp;
+    writeApps(apps);
+    res.json({ app: updatedApp });
   });
 
   // Track download count

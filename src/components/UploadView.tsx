@@ -7,6 +7,7 @@ import {
   Github,
   Link,
   Loader2,
+  Pencil,
   Smartphone,
   Trash2,
   Tv,
@@ -22,6 +23,7 @@ interface UploadViewProps {
   allApps: AppItem[];
   isStaticMode?: boolean;
   onAppCreated: (app: AppItem) => void;
+  onEditApp: (app: AppItem) => void;
   onDeleteApp: (app: AppItem) => void;
   onDownloadApp: (app: AppItem) => void;
 }
@@ -30,10 +32,10 @@ type SourceMode = 'file' | 'github' | 'url';
 
 export const UploadView: React.FC<UploadViewProps> = ({
   existingCategories,
-  customApps,
   allApps,
   isStaticMode = false,
   onAppCreated,
+  onEditApp,
   onDeleteApp,
   onDownloadApp,
 }) => {
@@ -743,18 +745,18 @@ export const UploadView: React.FC<UploadViewProps> = ({
           </form>
         </section>
 
-        {/* Custom Uploaded Apps List */}
+        {/* Uploaded Apps List */}
         <section className="lg:col-span-5 rounded-2xl bg-white border border-slate-200/90 shadow-xs overflow-hidden">
           <header className="bg-gradient-to-r from-[#0d47a1] to-[#1976d2] px-4 py-3 flex items-center justify-between">
             <h2 className="text-white font-bold text-sm tracking-wide uppercase">
               Ứng dụng bạn đã tải lên
             </h2>
             <span className="bg-white text-[#0d47a1] font-bold text-xs px-2.5 py-1 rounded-full tabular-nums">
-              {customApps.length} app
+              {allApps.length} app
             </span>
           </header>
 
-          {customApps.length === 0 ? (
+          {allApps.length === 0 ? (
             <div className="p-8 text-center">
               <UploadCloud className="w-10 h-10 text-slate-300 mx-auto mb-2.5" />
               <p className="text-sm font-medium text-slate-700">
@@ -766,7 +768,7 @@ export const UploadView: React.FC<UploadViewProps> = ({
             </div>
           ) : (
             <div className="divide-y divide-slate-100">
-              {customApps.map((app) => (
+              {allApps.map((app) => (
                 <div
                   key={app.id}
                   className="px-4 py-3.5 flex items-center justify-between gap-3"
@@ -790,8 +792,18 @@ export const UploadView: React.FC<UploadViewProps> = ({
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
+                      onClick={() => onEditApp(app)}
+                      aria-label={`Sửa ${app.name}`}
+                      title="Chỉnh sửa ứng dụng"
+                      className="min-w-[38px] min-h-[38px] rounded-xl border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-200 text-slate-600 hover:text-blue-700 flex items-center justify-center transition-colors"
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => onDownloadApp(app)}
                       aria-label={`Tải ${app.name}`}
+                      title="Tải xuống"
                       className="min-w-[38px] min-h-[38px] rounded-xl bg-[#16a34a] hover:bg-[#15803d] text-white flex items-center justify-center"
                     >
                       <Download className="w-4 h-4" />
@@ -800,6 +812,7 @@ export const UploadView: React.FC<UploadViewProps> = ({
                       type="button"
                       onClick={() => onDeleteApp(app)}
                       aria-label={`Xóa ${app.name}`}
+                      title="Xóa ứng dụng"
                       className="min-w-[38px] min-h-[38px] rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-600 flex items-center justify-center"
                     >
                       <Trash2 className="w-4 h-4" />

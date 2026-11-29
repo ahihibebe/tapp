@@ -5,6 +5,7 @@ import {
   ExternalLink,
   Github,
   Link2,
+  Pencil,
   Smartphone,
   Trash2,
   Tv,
@@ -17,6 +18,7 @@ interface AppDetailSheetProps {
   onClose: () => void;
   onDownload: (app: AppItem) => void;
   onCopyLink: (app: AppItem) => void;
+  onEdit?: (app: AppItem) => void;
   onDelete?: (app: AppItem) => void;
 }
 
@@ -25,6 +27,7 @@ export const AppDetailSheet: React.FC<AppDetailSheetProps> = ({
   onClose,
   onDownload,
   onCopyLink,
+  onEdit,
   onDelete,
 }) => {
   const [copied, setCopied] = useState(false);
@@ -171,11 +174,24 @@ export const AppDetailSheet: React.FC<AppDetailSheetProps> = ({
               <span>Tải về trực tiếp</span>
             </button>
 
-            {app.isCustom && onDelete ? (
+            {onEdit ? (
+              <button
+                type="button"
+                onClick={() => onEdit(app)}
+                title="Chỉnh sửa ứng dụng"
+                aria-label="Sửa ứng dụng"
+                className="h-12 px-4 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 font-medium text-sm flex items-center justify-center gap-1.5 transition-colors"
+              >
+                <Pencil className="w-4 h-4" />
+                <span>Sửa</span>
+              </button>
+            ) : null}
+
+            {onDelete ? (
               <button
                 type="button"
                 onClick={() => onDelete(app)}
-                title="Xóa ứng dụng đã tải lên"
+                title="Xóa ứng dụng"
                 aria-label="Xóa ứng dụng"
                 className="h-12 px-4 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-medium text-sm flex items-center justify-center gap-1.5 transition-colors"
               >
