@@ -21,6 +21,7 @@ import { RepoSyncModal } from './components/RepoSyncModal';
 import { UploadView } from './components/UploadView';
 import { getLocalApkFile } from './lib/idbFiles';
 import {
+  clearLocalPendingApps,
   deleteAppLocal,
   incrementDownloadLocal,
   isBackendAvailable,
@@ -746,6 +747,11 @@ export default function App() {
         refreshing={refreshingApps}
         onClose={() => setShowSyncModal(false)}
         onRefreshFromRepo={() => refreshFromRepo(false)}
+        onDiscardLocalChanges={async () => {
+          clearLocalPendingApps();
+          await refreshFromRepo(false);
+          setShowSyncModal(false);
+        }}
       />
     </div>
   );

@@ -18,6 +18,7 @@ interface RepoSyncModalProps {
   refreshing: boolean;
   onClose: () => void;
   onRefreshFromRepo: () => Promise<void>;
+  onDiscardLocalChanges?: () => Promise<void>;
 }
 
 export const RepoSyncModal: React.FC<RepoSyncModalProps> = ({
@@ -27,6 +28,7 @@ export const RepoSyncModal: React.FC<RepoSyncModalProps> = ({
   refreshing,
   onClose,
   onRefreshFromRepo,
+  onDiscardLocalChanges,
 }) => {
   const [copied, setCopied] = useState(false);
 
@@ -91,13 +93,20 @@ export const RepoSyncModal: React.FC<RepoSyncModalProps> = ({
         </header>
 
         <div className="p-5 space-y-4">
-          <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-900 leading-relaxed">
+          <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-900 leading-relaxed space-y-1">
             {unsyncedCount > 0 ? (
-              <span>
-                Đang có <strong>{unsyncedCount} thay đổi</strong> chỉ lưu tạm trên
-                trình duyệt này. Để chia sẻ cho mọi thiết bị cùng thấy, hãy cập
-                nhật tệp <code>public/apps.json</code> trên repo GitHub.
-              </span>
+              <>
+                <p>
+                  Đang có <strong>{unsyncedCount} thay đổi</strong> chỉ lưu tạm
+                  trên trình duyệt này. Trên GitHub Pages không có máy chủ nên
+                  trình duyệt không thể tự ghi trực tiếp lên GitHub.
+                </p>
+                <p>
+                  Hãy bấm nút bên dưới để dán vào <code>public/apps.json</code>{' '}
+                  trên GitHub (hoặc đăng nhập thêm ứng dụng trên bản chạy máy
+                  chủ đã gắn <code>GITHUB_TOKEN</code> để tự động đẩy).
+                </p>
+              </>
             ) : (
               <span>
                 Tất cả ứng dụng công khai đã khớp với repo GitHub. Bạn vẫn có
@@ -158,23 +167,37 @@ export const RepoSyncModal: React.FC<RepoSyncModalProps> = ({
           </div>
 
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                 Nội dung public/apps.json
               </span>
-              <button
-                type="button"
-                onClick={() => {
-                  void onRefreshFromRepo();
-                }}
-                disabled={refreshing}
-                className="text-xs font-semibold text-[#0d47a1] hover:underline inline-flex items-center gap-1 disabled:opacity-60"
-              >
-                <RefreshCw
-                  className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`}
-                />
-                <span>Kiểm tra đồng bộ từ Repo</span>
-              </button>
+              <div className="flex items-center gap-3">
+                {unsyncedCount > 0 && onDiscardLocalChanges ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void onDiscardLocalChanges();
+                    }}
+                    disabled={refreshing}
+                    className="text-xs font-semibold text-rose-600 hover:underline disabled:opacity-60"
+                  >
+                    Bỏ bản tạm
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => {
+                    void onRefreshFromRepo();
+                  }}
+                  disabled={refreshing}
+                  className="text-xs font-semibold text-[#0d47a1] hover:underline inline-flex items-center gap-1 disabled:opacity-60"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`}
+                  />
+                  <span>Kiểm tra đồng bộ</span>
+                </button>
+              </div>
             </div>
             <pre className="max-h-40 overflow-auto rounded-xl bg-slate-900 text-slate-100 p-3 text-[11px] font-mono leading-relaxed select-all">
               {json}

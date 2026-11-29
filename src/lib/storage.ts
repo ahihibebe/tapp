@@ -143,12 +143,18 @@ export async function loadAppsHybrid(): Promise<HybridLoadResult> {
   }
 
   const baseById = new Map<string, AppItem>(baseApps.map((app) => [app.id, app]));
+  const baseBySignature = new Set<string>(
+    baseApps.map((app) => `${app.name.trim()}::${app.downloadUrl.trim()}`)
+  );
 
-  // Prune localStorage items that already match the repo file
+  // Prune localStorage items that already match the repo file (by id or by name+downloadUrl)
   const rawCustomApps = readJsonStorage<AppItem[]>(CUSTOM_APPS_KEY, []);
   const pendingCustomApps = rawCustomApps.filter((localApp) => {
     const repoMatch = baseById.get(localApp.id);
-    if (!repoMatch) return true;
+    if (!repoMatch) {
+      const sig = `${localApp.name.trim()}::${localApp.downloadUrl.trim()}`;
+      return !baseBySignature.has(sig);
+    }
     return (
       repoMatch.name !== localApp.name ||
       repoMatch.version !== localApp.version ||
@@ -196,6 +202,11 @@ export async function loadAppsHybrid(): Promise<HybridLoadResult> {
     localOnlyIds,
     unsyncedCount,
   };
+}
+
+export function clearLocalPendingApps(): void {
+  writeJsonStorage(CUSTOM_APPS_KEY, []);
+  writeJsonStorage(DELETED_IDS_KEY, []);
 }
 
 export function saveAppLocal(app: AppItem): void {
