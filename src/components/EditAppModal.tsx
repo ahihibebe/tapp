@@ -16,6 +16,7 @@ interface EditAppModalProps {
   app: AppItem | null;
   existingCategories: string[];
   isStaticMode?: boolean;
+  adminToken?: string | null;
   onClose: () => void;
   onSaved: (updated: AppItem) => void;
 }
@@ -24,6 +25,7 @@ export const EditAppModal: React.FC<EditAppModalProps> = ({
   app,
   existingCategories,
   isStaticMode = false,
+  adminToken,
   onClose,
   onSaved,
 }) => {
@@ -85,6 +87,7 @@ export const EditAppModal: React.FC<EditAppModalProps> = ({
           headers: {
             'Content-Type': 'application/octet-stream',
             'X-File-Name': encodeURIComponent(file.name),
+            ...(adminToken ? { Authorization: `Bearer ${adminToken}` } : {}),
           },
           body: file,
         });
@@ -147,7 +150,10 @@ export const EditAppModal: React.FC<EditAppModalProps> = ({
       if (!isStaticMode) {
         const res = await fetch(`/api/apps/${encodeURIComponent(app.id)}`, {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(adminToken ? { Authorization: `Bearer ${adminToken}` } : {}),
+          },
           body: JSON.stringify({
             name: name.trim(),
             version: normalizedVer,

@@ -5,6 +5,7 @@ import type { MainTab } from '../types';
 interface BottomNavProps {
   activeTab: MainTab;
   onChangeTab: (tab: MainTab) => void;
+  isAdmin: boolean;
   counts: {
     all: number;
     mobile: number;
@@ -16,9 +17,10 @@ interface BottomNavProps {
 export const BottomNav: React.FC<BottomNavProps> = ({
   activeTab,
   onChangeTab,
+  isAdmin,
   counts,
 }) => {
-  const items: Array<{
+  const allItems: Array<{
     id: MainTab;
     label: string;
     icon: React.ComponentType<{ className?: string }>;
@@ -30,12 +32,18 @@ export const BottomNav: React.FC<BottomNavProps> = ({
     { id: 'upload', label: 'Tải lên', icon: PlusCircle, count: counts.custom },
   ];
 
+  const items = isAdmin ? allItems : allItems.filter((item) => item.id !== 'upload');
+
   return (
     <nav
       aria-label="Điều hướng chính"
       className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe shadow-[0_-2px_10px_rgba(15,23,42,0.04)]"
     >
-      <div className="max-w-4xl mx-auto grid grid-cols-4 h-16">
+      <div
+        className={`max-w-4xl mx-auto grid h-16 ${
+          isAdmin ? 'grid-cols-4' : 'grid-cols-3'
+        }`}
+      >
         {items.map((item) => {
           const Icon = item.icon;
           const isActive = activeTab === item.id;

@@ -2,11 +2,15 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Loader2,
+  LogOut,
   PackageSearch,
   Plus,
   Search,
+  Shield,
+  ShieldCheck,
   X,
 } from 'lucide-react';
+import { AdminAuthModal } from './components/AdminAuthModal';
 import { AppDetailSheet } from './components/AppDetailSheet';
 import { BottomNav } from './components/BottomNav';
 import { CategoryCard } from './components/CategoryCard';
@@ -33,8 +37,12 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedApp, setSelectedApp] = useState<AppItem | null>(null);
   const [editingApp, setEditingApp] = useState<AppItem | null>(null);
+  const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [showAdminModal, setShowAdminModal] = useState(false);
   const [onlineCount, setOnlineCount] = useState<number>(1);
   const [toastMsg, setToastMsg] = useState<string>('');
+
+  const isAdmin = Boolean(adminToken);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -228,6 +236,12 @@ export default function App() {
   };
 
   const handleDeleteApp = async (app: AppItem) => {
+    if (!isAdmin) {
+      setShowAdminModal(true);
+      showToast('Chỉ Admin mới có quyền xóa ứng dụng');
+      return;
+    }
+
     if (isStaticMode) {
       deleteAppLocal(app.id);
       setApps((prev) => prev.filter((item) => item.id !== app.id));
@@ -239,7 +253,16 @@ export default function App() {
     try {
       const res = await fetch(`/api/apps/${encodeURIComponent(app.id)}`, {
         method: 'DELETE',
+        headers: adminToken
+          ? { Authorization: `Bearer ${adminToken}` }
+          : undefined,
       });
+      if (res.status === 401) {
+        setAdminToken(null);
+        setShowAdminModal(true);
+        showToast('Phiên Admin đã hết hạn, vui lòng đăng nhập lại');
+        return;
+      }
       if (!res.ok) throw new Error('Delete failed');
       setApps((prev) => prev.filter((item) => item.id !== app.id));
       if (selectedApp?.id === app.id) setSelectedApp(null);
@@ -313,18 +336,51 @@ export default function App() {
             <div className="flex-1" />
           )}
 
-          <button
-            type="button"
-            onClick={() =>
-              setActiveTab(activeTab === 'upload' ? 'home' : 'upload')
-            }
-            className="hidden sm:inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[#0d47a1] hover:bg-[#1565c0] text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
-          >
-            <Plus className="w-4 h-4" />
-            <span>
-              {activeTab === 'upload' ? 'Về trang chủ' : 'Tải lên APK'}
-            </span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {isAdmin ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setActiveTab(activeTab === 'upload' ? 'home' : 'upload')
+                  }
+                  className="hidden sm:inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[#0d47a1] hover:bg-[#1565c0] text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>
+                    {activeTab === 'upload' ? 'Về trang chủ' : 'Tải lên APK'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdminToken(null);
+                    setEditingApp(null);
+                    if (activeTab === 'upload') setActiveTab('home');
+                    showToast('Đã đăng xuất Admin');
+                  }}
+                  title="Đăng xuất Admin"
+                  aria-label="Đăng xuất Admin"
+                  className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                  <span className="hidden sm:inline">Admin</span>
+                  <LogOut className="w-3.5 h-3.5 text-emerald-700" />
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowAdminModal(true)}
+                title="Đăng nhập Admin để tải lên, sửa, xóa"
+                aria-label="Đăng nhập Admin"
+                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+              >
+                <Shield className="w-4 h-4 text-[#0d47a1]" />
+                <span>Admin</span>
+              </button>
+            )}
+          </div>
         </div>
       </header>
 
@@ -356,12 +412,13 @@ export default function App() {
           </div>
         ) : null}
 
-        {activeTab === 'upload' ? (
+        {activeTab === 'upload' && isAdmin ? (
           <UploadView
             existingCategories={existingCategories}
             customApps={customApps}
             allApps={apps}
             isStaticMode={isStaticMode}
+            adminToken={adminToken}
             onAppCreated={handleAppCreated}
             onEditApp={setEditingApp}
             onDeleteApp={handleDeleteApp}
@@ -382,8 +439,10 @@ export default function App() {
             </p>
             <p className="text-xs text-slate-500 mt-1">
               {searchQuery
-                ? 'Thử từ khóa khác hoặc tải lên ứng dụng mới trong mục Tải lên.'
-                : 'Hãy thêm tệp .APK, kho GitHub hoặc liên kết tải trực tiếp ở mục Tải lên.'}
+                ? 'Thử từ khóa khác để tìm kiếm trong kho ứng dụng.'
+                : isAdmin
+                  ? 'Hãy thêm tệp .APK, kho GitHub hoặc liên kết tải trực tiếp ở mục Tải lên.'
+                  : 'Quản trị viên sẽ sớm cập nhật ứng dụng mới vào kho.'}
             </p>
             {searchQuery ? (
               <button
@@ -393,7 +452,7 @@ export default function App() {
               >
                 Xóa bộ lọc
               </button>
-            ) : (
+            ) : isAdmin ? (
               <button
                 type="button"
                 onClick={() => setActiveTab('upload')}
@@ -402,7 +461,7 @@ export default function App() {
                 <Plus className="w-4 h-4" />
                 <span>Tải lên ứng dụng</span>
               </button>
-            )}
+            ) : null}
           </div>
         ) : (
           <div className="space-y-5">
@@ -411,6 +470,7 @@ export default function App() {
               <CategoryCard
                 title="ĐỀ XUẤT"
                 apps={[featuredApp]}
+                isAdmin={isAdmin}
                 onDownload={handleDirectDownload}
                 onSelectApp={setSelectedApp}
                 onCopyLink={handleCopyLink}
@@ -428,6 +488,7 @@ export default function App() {
                   key={group.title}
                   title={group.title}
                   apps={group.apps}
+                  isAdmin={isAdmin}
                   onDownload={handleDirectDownload}
                   onSelectApp={setSelectedApp}
                   onCopyLink={handleCopyLink}
@@ -453,16 +514,24 @@ export default function App() {
         <span>{onlineCount} online</span>
       </div>
 
-      {/* Bottom Tab Bar (Trang chủ, Mobile, Android TV, Tải lên) */}
+      {/* Bottom Tab Bar */}
       <BottomNav
         activeTab={activeTab}
-        onChangeTab={setActiveTab}
+        onChangeTab={(tab) => {
+          if (tab === 'upload' && !isAdmin) {
+            setShowAdminModal(true);
+            return;
+          }
+          setActiveTab(tab);
+        }}
+        isAdmin={isAdmin}
         counts={counts}
       />
 
       {/* App Detail Modal / Bottom Sheet */}
       <AppDetailSheet
         app={selectedApp}
+        isAdmin={isAdmin}
         onClose={() => setSelectedApp(null)}
         onDownload={handleDirectDownload}
         onCopyLink={handleCopyLink}
@@ -473,13 +542,25 @@ export default function App() {
         onDelete={handleDeleteApp}
       />
 
-      {/* Edit App Modal */}
+      {/* Edit App Modal (Admin only) */}
       <EditAppModal
-        app={editingApp}
+        app={isAdmin ? editingApp : null}
         existingCategories={existingCategories}
         isStaticMode={isStaticMode}
+        adminToken={adminToken}
         onClose={() => setEditingApp(null)}
         onSaved={handleAppUpdated}
+      />
+
+      {/* Admin Login / Setup Modal */}
+      <AdminAuthModal
+        open={showAdminModal}
+        isStaticMode={isStaticMode}
+        onClose={() => setShowAdminModal(false)}
+        onAuthenticated={(token) => {
+          setAdminToken(token);
+          showToast('Đã mở khóa quyền Admin');
+        }}
       />
     </div>
   );

@@ -15,6 +15,7 @@ import type { AppItem } from '../types';
 
 interface AppDetailSheetProps {
   app: AppItem | null;
+  isAdmin?: boolean;
   onClose: () => void;
   onDownload: (app: AppItem) => void;
   onCopyLink: (app: AppItem) => void;
@@ -24,6 +25,7 @@ interface AppDetailSheetProps {
 
 export const AppDetailSheet: React.FC<AppDetailSheetProps> = ({
   app,
+  isAdmin = false,
   onClose,
   onDownload,
   onCopyLink,
@@ -174,7 +176,7 @@ export const AppDetailSheet: React.FC<AppDetailSheetProps> = ({
               <span>Tải về trực tiếp</span>
             </button>
 
-            {onEdit ? (
+            {isAdmin && onEdit ? (
               <button
                 type="button"
                 onClick={() => onEdit(app)}
@@ -187,7 +189,7 @@ export const AppDetailSheet: React.FC<AppDetailSheetProps> = ({
               </button>
             ) : null}
 
-            {onDelete ? (
+            {isAdmin && onDelete ? (
               <button
                 type="button"
                 onClick={() => onDelete(app)}

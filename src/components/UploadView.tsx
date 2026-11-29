@@ -22,6 +22,7 @@ interface UploadViewProps {
   customApps: AppItem[];
   allApps: AppItem[];
   isStaticMode?: boolean;
+  adminToken?: string | null;
   onAppCreated: (app: AppItem) => void;
   onEditApp: (app: AppItem) => void;
   onDeleteApp: (app: AppItem) => void;
@@ -34,6 +35,7 @@ export const UploadView: React.FC<UploadViewProps> = ({
   existingCategories,
   allApps,
   isStaticMode = false,
+  adminToken,
   onAppCreated,
   onEditApp,
   onDeleteApp,
@@ -95,6 +97,7 @@ export const UploadView: React.FC<UploadViewProps> = ({
           headers: {
             'Content-Type': 'application/octet-stream',
             'X-File-Name': encodeURIComponent(file.name),
+            ...(adminToken ? { Authorization: `Bearer ${adminToken}` } : {}),
           },
           body: file,
         });
@@ -152,7 +155,7 @@ export const UploadView: React.FC<UploadViewProps> = ({
     setGhRelease(null);
 
     try {
-      const info = await fetchGithubReleaseHybrid(trimmed);
+      const info = await fetchGithubReleaseHybrid(trimmed, adminToken);
       setGhRelease(info);
       setVersion(info.tagName.startsWith('v') ? info.tagName : `v${info.tagName}`);
       setTag('Open Source');
@@ -224,7 +227,10 @@ export const UploadView: React.FC<UploadViewProps> = ({
       if (!isStaticMode) {
         const res = await fetch('/api/apps', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(adminToken ? { Authorization: `Bearer ${adminToken}` } : {}),
+          },
           body: JSON.stringify({
             name: name.trim(),
             version: version.trim() || 'v1.0.0',

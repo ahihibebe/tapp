@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -9,7 +10,19 @@ import type { AppItem } from './src/types';
 const PORT = 3000;
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const APPS_FILE = path.join(DATA_DIR, 'apps.json');
+const ADMIN_FILE = path.join(DATA_DIR, 'admin.json');
 const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
+const SESSION_SECRET =
+  process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
+    ? process.env.SESSION_SECRET
+    : crypto.randomBytes(32).toString('hex');
+const TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
+
+interface StoredAdminCredential {
+  salt: string;
+  hash: string;
+  createdAt: string;
+}
 
 function ensureDirs() {
   if (!fs.existsSync(DATA_DIR)) {
@@ -82,6 +95,126 @@ function broadcastOnlineCount() {
   }
 }
 
+function getEnvAdminPasscode(): string {
+  return typeof process.env.ADMIN_PASSCODE === 'string'
+    ? process.env.ADMIN_PASSCODE.trim()
+    : '';
+}
+
+function readStoredAdmin(): StoredAdminCredential | null {
+  ensureDirs();
+  if (!fs.existsSync(ADMIN_FILE)) return null;
+  try {
+    const raw = fs.readFileSync(ADMIN_FILE, 'utf-8');
+    const parsed = JSON.parse(raw) as Partial<StoredAdminCredential>;
+    if (
+      typeof parsed.salt === 'string' &&
+      parsed.salt &&
+      typeof parsed.hash === 'string' &&
+      parsed.hash
+    ) {
+      return {
+        salt: parsed.salt,
+        hash: parsed.hash,
+        createdAt: parsed.createdAt || new Date().toISOString(),
+      };
+    }
+  } catch {
+    // ignore malformed admin file
+  }
+  return null;
+}
+
+function isAdminConfigured(): { configured: boolean; source: 'env' | 'setup' | 'none' } {
+  if (getEnvAdminPasscode().length > 0) {
+    return { configured: true, source: 'env' };
+  }
+  if (readStoredAdmin() !== null) {
+    return { configured: true, source: 'setup' };
+  }
+  return { configured: false, source: 'none' };
+}
+
+function timingSafeStringEqual(a: string, b: string): boolean {
+  const aDigest = crypto.createHash('sha256').update(a).digest();
+  const bDigest = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(aDigest, bDigest);
+}
+
+function verifyAdminPassword(candidate: string): boolean {
+  const envPass = getEnvAdminPasscode();
+  if (envPass.length > 0) {
+    return timingSafeStringEqual(candidate, envPass);
+  }
+  const stored = readStoredAdmin();
+  if (!stored) return false;
+  const derived = crypto.scryptSync(candidate, stored.salt, 64);
+  const expected = Buffer.from(stored.hash, 'hex');
+  if (derived.length !== expected.length) return false;
+  return crypto.timingSafeEqual(derived, expected);
+}
+
+function issueAdminToken(): string {
+  const payload = Buffer.from(
+    JSON.stringify({
+      role: 'admin',
+      exp: Date.now() + TOKEN_TTL_MS,
+      nonce: crypto.randomBytes(8).toString('hex'),
+    })
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(payload)
+    .digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifyAdminToken(token: string): boolean {
+  const parts = token.split('.');
+  if (parts.length !== 2) return false;
+  const [payload, sig] = parts;
+  if (!payload || !sig) return false;
+  const expectedSig = crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(payload)
+    .digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return false;
+  }
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(payload, 'base64url').toString('utf-8')
+    ) as { role?: string; exp?: number };
+    return (
+      parsed.role === 'admin' &&
+      typeof parsed.exp === 'number' &&
+      parsed.exp > Date.now()
+    );
+  } catch {
+    return false;
+  }
+}
+
+function extractBearerToken(req: express.Request): string {
+  const header = req.headers.authorization;
+  if (typeof header !== 'string') return '';
+  if (!header.startsWith('Bearer ')) return '';
+  return header.slice(7).trim();
+}
+
+const requireAdmin: express.RequestHandler = (req, res, next) => {
+  const token = extractBearerToken(req);
+  if (!token || !verifyAdminToken(token)) {
+    res.status(401).json({
+      error: 'Chỉ quản trị viên (Admin) mới có quyền thực hiện thao tác này.',
+    });
+    return;
+  }
+  next();
+};
+
 async function startServer() {
   ensureDirs();
   // Seed apps.json if missing
@@ -120,15 +253,94 @@ async function startServer() {
     res.json({ online: Math.max(1, sseClients.size) });
   });
 
-  // Get all apps
+  // Admin auth status
+  app.get('/api/admin/status', (req, res) => {
+    const status = isAdminConfigured();
+    const token = extractBearerToken(req);
+    const authenticated = Boolean(token && verifyAdminToken(token));
+    res.json({
+      configured: status.configured,
+      source: status.source,
+      authenticated,
+    });
+  });
+
+  // First-run admin password setup (locked once configured or when ADMIN_PASSCODE env is set)
+  app.post('/api/admin/setup', (req, res) => {
+    const status = isAdminConfigured();
+    if (status.configured) {
+      res.status(409).json({
+        error: 'Mật khẩu Admin đã được thiết lập trước đó.',
+      });
+      return;
+    }
+
+    const password =
+      typeof req.body?.password === 'string' ? req.body.password : '';
+    if (password.length < 4) {
+      res.status(400).json({
+        error: 'Mật khẩu Admin phải có ít nhất 4 ký tự.',
+      });
+      return;
+    }
+
+    ensureDirs();
+    const salt = crypto.randomBytes(16).toString('hex');
+    const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+    const record: StoredAdminCredential = {
+      salt,
+      hash,
+      createdAt: new Date().toISOString(),
+    };
+    try {
+      fs.writeFileSync(ADMIN_FILE, JSON.stringify(record, null, 2), {
+        encoding: 'utf-8',
+        flag: 'wx',
+      });
+    } catch {
+      res.status(409).json({
+        error: 'Mật khẩu Admin đã được thiết lập trước đó.',
+      });
+      return;
+    }
+
+    const token = issueAdminToken();
+    res.status(201).json({ token });
+  });
+
+  // Admin login
+  app.post('/api/admin/login', (req, res) => {
+    const status = isAdminConfigured();
+    if (!status.configured) {
+      res.status(400).json({
+        error: 'Chưa thiết lập mật khẩu Admin.',
+      });
+      return;
+    }
+
+    const password =
+      typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!password || !verifyAdminPassword(password)) {
+      res.status(401).json({
+        error: 'Mật khẩu Admin không chính xác.',
+      });
+      return;
+    }
+
+    const token = issueAdminToken();
+    res.json({ token });
+  });
+
+  // Get all apps (public)
   app.get('/api/apps', (_req, res) => {
     const apps = readApps();
     res.json({ apps });
   });
 
-  // Upload raw APK/file binary
+  // Upload raw APK/file binary (Admin only)
   app.post(
     '/api/upload-file',
+    requireAdmin,
     express.raw({ type: '*/*', limit: '150mb' }),
     (req, res) => {
       try {
@@ -164,12 +376,15 @@ async function startServer() {
     }
   );
 
-  // Direct file download route
+  // Direct file download route (public)
   app.get('/api/files/:filename', (req, res) => {
     const requested = path.basename(req.params.filename);
-    const fullPath = path.join(UPLOADS_DIR, requested);
+    const fullPath = path.resolve(UPLOADS_DIR, requested);
 
-    if (!fullPath.startsWith(UPLOADS_DIR) || !fs.existsSync(fullPath)) {
+    if (
+      !fullPath.startsWith(UPLOADS_DIR + path.sep) ||
+      !fs.existsSync(fullPath)
+    ) {
       res.status(404).json({ error: 'Không tìm thấy tệp ứng dụng.' });
       return;
     }
@@ -179,8 +394,8 @@ async function startServer() {
     res.download(fullPath, cleanDownloadName);
   });
 
-  // Add a new app (from upload or GitHub/direct URL)
-  app.post('/api/apps', (req, res) => {
+  // Add a new app (Admin only)
+  app.post('/api/apps', requireAdmin, (req, res) => {
     const body = req.body || {};
     const name = typeof body.name === 'string' ? body.name.trim() : '';
     const version = typeof body.version === 'string' ? body.version.trim() : 'v1.0.0';
@@ -246,8 +461,8 @@ async function startServer() {
     res.status(201).json({ app: newApp });
   });
 
-  // Update an existing app
-  app.put('/api/apps/:id', (req, res) => {
+  // Update an existing app (Admin only)
+  app.put('/api/apps/:id', requireAdmin, (req, res) => {
     const { id } = req.params;
     const apps = readApps();
     const index = apps.findIndex((a) => a.id === id);
@@ -355,8 +570,8 @@ async function startServer() {
     res.json({ downloads: apps[index].downloads });
   });
 
-  // Delete custom uploaded app
-  app.delete('/api/apps/:id', (req, res) => {
+  // Delete custom uploaded app (Admin only)
+  app.delete('/api/apps/:id', requireAdmin, (req, res) => {
     const { id } = req.params;
     const apps = readApps();
     const target = apps.find((a) => a.id === id);
@@ -368,8 +583,11 @@ async function startServer() {
     // Remove local uploaded file if present
     if (target.downloadUrl.startsWith('/api/files/')) {
       const filePart = decodeURIComponent(target.downloadUrl.replace('/api/files/', ''));
-      const safePath = path.join(UPLOADS_DIR, path.basename(filePart));
-      if (safePath.startsWith(UPLOADS_DIR) && fs.existsSync(safePath)) {
+      const safePath = path.resolve(UPLOADS_DIR, path.basename(filePart));
+      if (
+        safePath.startsWith(UPLOADS_DIR + path.sep) &&
+        fs.existsSync(safePath)
+      ) {
         try {
           fs.unlinkSync(safePath);
         } catch {
@@ -383,8 +601,8 @@ async function startServer() {
     res.json({ success: true });
   });
 
-  // GitHub Releases fetcher proxy for importing from GitHub repos
-  app.get('/api/github-release', async (req, res) => {
+  // GitHub Releases fetcher proxy (Admin only)
+  app.get('/api/github-release', requireAdmin, async (req, res) => {
     const rawRepo = typeof req.query.repo === 'string' ? req.query.repo.trim() : '';
     const cleaned = rawRepo
       .replace(/^https?:\/\/github\.com\//i, '')

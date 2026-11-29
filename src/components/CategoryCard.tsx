@@ -17,6 +17,7 @@ import type { AppItem } from '../types';
 interface CategoryCardProps {
   title: string;
   apps: AppItem[];
+  isAdmin?: boolean;
   onDownload: (app: AppItem) => void;
   onSelectApp: (app: AppItem) => void;
   onCopyLink: (app: AppItem) => void;
@@ -44,6 +45,7 @@ function getPlatformLabel(platform: AppItem['platform']): string {
 
 export const AppRow: React.FC<{
   app: AppItem;
+  isAdmin?: boolean;
   onDownload: (app: AppItem) => void;
   onSelectApp: (app: AppItem) => void;
   onCopyLink: (app: AppItem) => void;
@@ -52,6 +54,7 @@ export const AppRow: React.FC<{
   showPlatformText?: boolean;
 }> = ({
   app,
+  isAdmin = false,
   onDownload,
   onSelectApp,
   onCopyLink,
@@ -133,32 +136,36 @@ export const AppRow: React.FC<{
       </div>
 
       <div className="flex items-center gap-1.5 shrink-0">
-        <button
-          type="button"
-          onClick={handleEdit}
-          title="Chỉnh sửa ứng dụng"
-          aria-label={`Sửa ${app.name}`}
-          className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-xl border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-200 text-slate-600 hover:text-blue-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
-        >
-          <Pencil className="w-3.5 h-3.5" />
-        </button>
+        {isAdmin ? (
+          <>
+            <button
+              type="button"
+              onClick={handleEdit}
+              title="Chỉnh sửa ứng dụng"
+              aria-label={`Sửa ${app.name}`}
+              className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-xl border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-200 text-slate-600 hover:text-blue-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+            </button>
 
-        <button
-          type="button"
-          onClick={handleDelete}
-          title="Xóa ứng dụng"
-          aria-label={`Xóa ${app.name}`}
-          className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-600 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
-        >
-          <Trash2 className="w-3.5 h-3.5" />
-        </button>
+            <button
+              type="button"
+              onClick={handleDelete}
+              title="Xóa ứng dụng"
+              aria-label={`Xóa ${app.name}`}
+              className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-600 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </>
+        ) : null}
 
         <button
           type="button"
           onClick={handleCopy}
           title="Sao chép liên kết tải trực tiếp"
           aria-label={`Sao chép liên kết ${app.name}`}
-          className="hidden sm:flex min-w-[36px] min-h-[36px] items-center justify-center rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-slate-900 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+          className={`${isAdmin ? 'hidden sm:flex' : 'flex'} min-w-[36px] min-h-[36px] items-center justify-center rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-slate-900 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600`}
         >
           {copied ? (
             <Check className="w-3.5 h-3.5 text-emerald-600" />
@@ -184,6 +191,7 @@ export const AppRow: React.FC<{
 export const CategoryCard: React.FC<CategoryCardProps> = ({
   title,
   apps,
+  isAdmin = false,
   onDownload,
   onSelectApp,
   onCopyLink,
@@ -202,6 +210,7 @@ export const CategoryCard: React.FC<CategoryCardProps> = ({
             <AppRow
               key={app.id}
               app={app}
+              isAdmin={isAdmin}
               onDownload={onDownload}
               onSelectApp={onSelectApp}
               onCopyLink={onCopyLink}
@@ -236,6 +245,7 @@ export const CategoryCard: React.FC<CategoryCardProps> = ({
           <AppRow
             key={app.id}
             app={app}
+            isAdmin={isAdmin}
             onDownload={onDownload}
             onSelectApp={onSelectApp}
             onCopyLink={onCopyLink}

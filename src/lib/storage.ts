@@ -4,6 +4,7 @@ import type { AppItem, GitHubReleaseInfo } from '../types';
 const CUSTOM_APPS_KEY = 'tapp_custom_apps_v1';
 const DELETED_IDS_KEY = 'tapp_deleted_ids_v1';
 const DOWNLOAD_COUNTS_KEY = 'tapp_download_counts_v1';
+const STATIC_ADMIN_KEY = 'tapp_static_admin_v1';
 
 function readJsonStorage<T>(key: string, fallback: T): T {
   try {
@@ -123,8 +124,49 @@ export function incrementDownloadLocal(id: string, nextCount: number): void {
   writeJsonStorage(DOWNLOAD_COUNTS_KEY, counts);
 }
 
+async function sha256Hex(input: string): Promise<string> {
+  const bytes = new TextEncoder().encode(input);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+export function hasStaticAdminPassword(): boolean {
+  const stored = readJsonStorage<{ salt?: string; hash?: string } | null>(
+    STATIC_ADMIN_KEY,
+    null
+  );
+  return Boolean(stored?.salt && stored?.hash);
+}
+
+export async function setupStaticAdminPassword(password: string): Promise<void> {
+  if (hasStaticAdminPassword()) {
+    throw new Error('Mật khẩu Admin đã được thiết lập trên trình duyệt này.');
+  }
+  const saltBytes = crypto.getRandomValues(new Uint8Array(16));
+  const salt = Array.from(saltBytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  const hash = await sha256Hex(`${salt}:${password}`);
+  writeJsonStorage(STATIC_ADMIN_KEY, { salt, hash });
+}
+
+export async function verifyStaticAdminPassword(
+  password: string
+): Promise<boolean> {
+  const stored = readJsonStorage<{ salt?: string; hash?: string } | null>(
+    STATIC_ADMIN_KEY,
+    null
+  );
+  if (!stored?.salt || !stored?.hash) return false;
+  const candidate = await sha256Hex(`${stored.salt}:${password}`);
+  return candidate === stored.hash;
+}
+
 export async function fetchGithubReleaseHybrid(
-  rawRepo: string
+  rawRepo: string,
+  adminToken?: string | null
 ): Promise<GitHubReleaseInfo> {
   const cleaned = rawRepo
     .trim()
@@ -143,7 +185,12 @@ export async function fetchGithubReleaseHybrid(
   // Try backend proxy first if available
   try {
     const res = await fetch(
-      `/api/github-release?repo=${encodeURIComponent(cleaned)}`
+      `/api/github-release?repo=${encodeURIComponent(cleaned)}`,
+      {
+        headers: adminToken
+          ? { Authorization: `Bearer ${adminToken}` }
+          : undefined,
+      }
     );
     const ct = res.headers.get('content-type') || '';
     if (ct.includes('application/json')) {
@@ -154,7 +201,10 @@ export async function fetchGithubReleaseHybrid(
       return data as GitHubReleaseInfo;
     }
   } catch (err) {
-    if (err instanceof Error && err.message.includes('GitHub')) {
+    if (
+      err instanceof Error &&
+      (err.message.includes('GitHub') || err.message.includes('Admin'))
+    ) {
       throw err;
     }
     // Otherwise fall through to direct browser fetch
