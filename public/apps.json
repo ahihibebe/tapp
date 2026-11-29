@@ -1,17 +1,33 @@
 [
   {
+    "id": "custom-mx1tgjso",
+    "name": "QR Send v1.1.0 (build 5)",
+    "version": "v1.0.0",
+    "tag": "Miễn phí",
+    "category": "TIỆN ÍCH & CHIA SẺ FILE",
+    "platform": "mobile",
+    "iconText": "QR",
+    "iconColor": "#ea580c",
+    "downloadUrl": "https://github.com/ahihibebe/Gui-file-qua-Qr/releases/download/v1.1.0-build5/QRSend-v1.1.0.apk",
+    "fileSize": "875kb",
+    "description": "Chia sẻ,nhập file qua mã qr.hỗ trợ androi,ios,pc",
+    "downloads": 0,
+    "isCustom": true,
+    "createdAt": "2026-11-29T12:29:34.392Z"
+  },
+  {
     "id": "custom-mx1cmeg7",
     "name": "Widget lịch",
     "version": "v1.0.0",
     "tag": "Miễn phí",
-    "category": "YOUTUBE TV",
+    "category": "TIỆN ÍCH & CHIA SẺ FILE",
     "platform": "mobile",
     "iconText": "WI",
     "iconColor": "#16a34a",
     "downloadUrl": "https://github.com/ahihibebe/Widget-li-ch-vi-t/releases/download/v10.10.0/Releases.apk",
     "fileSize": "242kb",
     "description": "Lịch giờ giá",
-    "downloads": 0,
+    "downloads": 2,
     "isCustom": true,
     "createdAt": "2026-11-29T04:38:13.927Z"
   }
