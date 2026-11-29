@@ -11,7 +11,7 @@ const PORT = 3000;
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const APPS_FILE = path.join(DATA_DIR, 'apps.json');
 const PUBLIC_APPS_FILE = path.resolve(process.cwd(), 'public', 'apps.json');
-const ADMIN_FILE = path.join(DATA_DIR, 'admin.json');
+const ADMIN_FILE = path.resolve(process.cwd(), 'public', 'admin.json');
 const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
 const APK_DIR = path.resolve(process.cwd(), 'public', 'apk');
 const SESSION_SECRET =
@@ -19,8 +19,11 @@ const SESSION_SECRET =
     ? process.env.SESSION_SECRET
     : crypto.randomBytes(32).toString('hex');
 const TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
+const PBKDF2_ITERATIONS = 100000;
 
 interface StoredAdminCredential {
+  algorithm?: 'PBKDF2-SHA256' | 'scrypt';
+  iterations?: number;
   salt: string;
   hash: string;
   createdAt: string;
@@ -143,6 +146,8 @@ function readStoredAdmin(): StoredAdminCredential | null {
       parsed.hash
     ) {
       return {
+        algorithm: parsed.algorithm,
+        iterations: parsed.iterations,
         salt: parsed.salt,
         hash: parsed.hash,
         createdAt: parsed.createdAt || new Date().toISOString(),
@@ -177,8 +182,21 @@ function verifyAdminPassword(candidate: string): boolean {
   }
   const stored = readStoredAdmin();
   if (!stored) return false;
-  const derived = crypto.scryptSync(candidate, stored.salt, 64);
+
   const expected = Buffer.from(stored.hash, 'hex');
+  if (stored.algorithm === 'PBKDF2-SHA256') {
+    const derived = crypto.pbkdf2Sync(
+      candidate,
+      Buffer.from(stored.salt, 'hex'),
+      stored.iterations || PBKDF2_ITERATIONS,
+      32,
+      'sha256'
+    );
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  }
+
+  const derived = crypto.scryptSync(candidate, stored.salt, 64);
   if (derived.length !== expected.length) return false;
   return crypto.timingSafeEqual(derived, expected);
 }
@@ -315,20 +333,30 @@ async function startServer() {
 
     ensureDirs();
     const salt = crypto.randomBytes(16).toString('hex');
-    const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+    const hash = crypto
+      .pbkdf2Sync(
+        password,
+        Buffer.from(salt, 'hex'),
+        PBKDF2_ITERATIONS,
+        32,
+        'sha256'
+      )
+      .toString('hex');
     const record: StoredAdminCredential = {
+      algorithm: 'PBKDF2-SHA256',
+      iterations: PBKDF2_ITERATIONS,
       salt,
       hash,
       createdAt: new Date().toISOString(),
     };
+
     try {
-      fs.writeFileSync(ADMIN_FILE, JSON.stringify(record, null, 2), {
+      fs.writeFileSync(ADMIN_FILE, JSON.stringify(record, null, 2) + '\n', {
         encoding: 'utf-8',
-        flag: 'wx',
       });
     } catch {
-      res.status(409).json({
-        error: 'Mật khẩu Admin đã được thiết lập trước đó.',
+      res.status(500).json({
+        error: 'Không thể lưu mật khẩu Admin vào repo.',
       });
       return;
     }

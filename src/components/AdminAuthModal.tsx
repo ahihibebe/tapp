@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { KeyRound, Loader2, ShieldCheck, X } from 'lucide-react';
+import { Download, KeyRound, Loader2, ShieldCheck, X } from 'lucide-react';
 import {
-  hasStaticAdminPassword,
-  setupStaticAdminPassword,
-  verifyStaticAdminPassword,
+  buildRepoAdminJson,
+  readRepoAdminCredential,
+  verifyRepoAdminPassword,
 } from '../lib/storage';
 
 interface AdminAuthModalProps {
@@ -25,21 +25,33 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [generatedJsonMsg, setGeneratedJsonMsg] = useState('');
 
   useEffect(() => {
     if (!open) return;
     setPassword('');
     setConfirmPassword('');
     setErrorMsg('');
-
-    if (isStaticMode) {
-      setNeedsSetup(!hasStaticAdminPassword());
-      setChecking(false);
-      return;
-    }
+    setGeneratedJsonMsg('');
 
     let cancelled = false;
     setChecking(true);
+
+    if (isStaticMode) {
+      readRepoAdminCredential()
+        .then((cred) => {
+          if (!cancelled) {
+            setNeedsSetup(!cred);
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setChecking(false);
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+
     fetch('/api/admin/status', { cache: 'no-store' })
       .then(async (res) => {
         if (!res.ok) throw new Error('Status error');
@@ -48,9 +60,10 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
           setNeedsSetup(!data.configured);
         }
       })
-      .catch(() => {
+      .catch(async () => {
+        const cred = await readRepoAdminCredential();
         if (!cancelled) {
-          setNeedsSetup(!hasStaticAdminPassword());
+          setNeedsSetup(!cred);
         }
       })
       .finally(() => {
@@ -67,6 +80,7 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
+    setGeneratedJsonMsg('');
 
     if (password.length < 4) {
       setErrorMsg('Mật khẩu Admin phải có ít nhất 4 ký tự.');
@@ -82,14 +96,27 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
     try {
       if (isStaticMode) {
         if (needsSetup) {
-          await setupStaticAdminPassword(password);
-        } else {
-          const ok = await verifyStaticAdminPassword(password);
-          if (!ok) {
-            throw new Error('Mật khẩu Admin không chính xác.');
-          }
+          const jsonContent = await buildRepoAdminJson(password);
+          const blob = new Blob([jsonContent], { type: 'application/json' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = 'admin.json';
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          URL.revokeObjectURL(url);
+          setGeneratedJsonMsg(
+            'Đã tải tệp admin.json. Hãy lưu tệp này vào thư mục public/admin.json trên repo GitHub để kích hoạt mật khẩu Admin duy nhất.'
+          );
+          return;
         }
-        onAuthenticated('static-admin-session');
+
+        const ok = await verifyRepoAdminPassword(password);
+        if (!ok) {
+          throw new Error('Mật khẩu Admin không chính xác.');
+        }
+        onAuthenticated('repo-admin-session');
         onClose();
         return;
       }
@@ -136,7 +163,9 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
               id="admin-auth-title"
               className="font-bold text-sm tracking-wide uppercase"
             >
-              {needsSetup ? 'Thiết lập Admin lần đầu' : 'Đăng nhập Admin'}
+              {needsSetup
+                ? 'Thiết lập mật khẩu Admin trên Repo'
+                : 'Đăng nhập Admin'}
             </h2>
           </div>
           <button
@@ -152,14 +181,18 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
         {checking ? (
           <div className="p-8 flex flex-col items-center justify-center gap-2 text-slate-500">
             <Loader2 className="w-6 h-6 animate-spin text-[#0d47a1]" />
-            <span className="text-xs font-medium">Đang kiểm tra trạng thái...</span>
+            <span className="text-xs font-medium">
+              Đang kiểm tra cấu hình Admin trên repo...
+            </span>
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="p-5 space-y-4">
             <p className="text-xs text-slate-600 leading-relaxed">
               {needsSetup
-                ? 'Tạo mật khẩu quản trị viên để mở khóa quyền tải lên, chỉnh sửa và xóa ứng dụng.'
-                : 'Nhập mật khẩu quản trị viên để tải lên, chỉnh sửa hoặc xóa ứng dụng.'}
+                ? isStaticMode
+                  ? 'Chưa có mật khẩu Admin trong public/admin.json trên repo. Nhập mật khẩu để tạo tệp admin.json (chỉ chứa mã băm an toàn) và tải lên public/admin.json trên GitHub.'
+                  : 'Tạo mật khẩu quản trị viên duy nhất và lưu trực tiếp vào public/admin.json trên repo (dạng mã băm an toàn).'
+                : 'Nhập mật khẩu quản trị viên đã lưu trên repo để mở khóa quyền tải lên, sửa và xóa.'}
             </p>
 
             <div>
@@ -199,13 +232,19 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
               </div>
             ) : null}
 
+            {generatedJsonMsg ? (
+              <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs font-medium text-emerald-800 leading-relaxed">
+                {generatedJsonMsg}
+              </div>
+            ) : null}
+
             <div className="flex items-center gap-2.5 pt-1">
               <button
                 type="button"
                 onClick={onClose}
                 className="h-11 px-4 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 font-semibold text-sm transition-colors"
               >
-                Hủy
+                Đóng
               </button>
               <button
                 type="submit"
@@ -214,10 +253,18 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
               >
                 {submitting ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
+                ) : needsSetup && isStaticMode ? (
+                  <Download className="w-4 h-4" />
                 ) : (
                   <KeyRound className="w-4 h-4" />
                 )}
-                <span>{needsSetup ? 'Lưu & Mở khóa' : 'Xác nhận'}</span>
+                <span>
+                  {needsSetup
+                    ? isStaticMode
+                      ? 'Tạo tệp admin.json'
+                      : 'Lưu lên Repo & Mở khóa'
+                    : 'Xác nhận'}
+                </span>
               </button>
             </div>
           </form>

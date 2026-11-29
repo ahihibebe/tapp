@@ -5,7 +5,6 @@ import type { AppItem, GitHubReleaseInfo } from '../types';
 const CUSTOM_APPS_KEY = 'tapp_custom_apps_v1';
 const DELETED_IDS_KEY = 'tapp_deleted_ids_v1';
 const DOWNLOAD_COUNTS_KEY = 'tapp_download_counts_v1';
-const STATIC_ADMIN_KEY = 'tapp_static_admin_v1';
 
 function readJsonStorage<T>(key: string, fallback: T): T {
   try {
@@ -239,44 +238,110 @@ export function incrementDownloadLocal(id: string, nextCount: number): void {
   writeJsonStorage(DOWNLOAD_COUNTS_KEY, counts);
 }
 
-async function sha256Hex(input: string): Promise<string> {
-  const bytes = new TextEncoder().encode(input);
-  const digest = await crypto.subtle.digest('SHA-256', bytes);
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
+interface RepoAdminCredential {
+  algorithm?: string;
+  iterations?: number;
+  salt: string;
+  hash: string;
 }
 
-export function hasStaticAdminPassword(): boolean {
-  const stored = readJsonStorage<{ salt?: string; hash?: string } | null>(
-    STATIC_ADMIN_KEY,
-    null
-  );
-  return Boolean(stored?.salt && stored?.hash);
-}
-
-export async function setupStaticAdminPassword(password: string): Promise<void> {
-  if (hasStaticAdminPassword()) {
-    throw new Error('Mật khẩu Admin đã được thiết lập trên trình duyệt này.');
+function hexToBytes(hex: string): Uint8Array {
+  const clean = hex.trim();
+  const out = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
   }
-  const saltBytes = crypto.getRandomValues(new Uint8Array(16));
-  const salt = Array.from(saltBytes)
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-  const hash = await sha256Hex(`${salt}:${password}`);
-  writeJsonStorage(STATIC_ADMIN_KEY, { salt, hash });
+  return out;
 }
 
-export async function verifyStaticAdminPassword(
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function derivePbkdf2Hex(
+  password: string,
+  saltHex: string,
+  iterations = 100000
+): Promise<string> {
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(password),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+  const saltBytes = hexToBytes(saltHex);
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: saltBytes.buffer as ArrayBuffer,
+      iterations,
+      hash: 'SHA-256',
+    },
+    keyMaterial,
+    256
+  );
+  return bytesToHex(new Uint8Array(bits));
+}
+
+export async function readRepoAdminCredential(): Promise<RepoAdminCredential | null> {
+  try {
+    const res = await fetch('./admin.json', { cache: 'no-store' });
+    const ct = res.headers.get('content-type') || '';
+    if (!res.ok || !ct.includes('application/json')) return null;
+    const parsed = (await res.json()) as Partial<RepoAdminCredential>;
+    if (
+      typeof parsed.salt === 'string' &&
+      parsed.salt &&
+      typeof parsed.hash === 'string' &&
+      parsed.hash
+    ) {
+      return {
+        algorithm: parsed.algorithm || 'PBKDF2-SHA256',
+        iterations: parsed.iterations || 100000,
+        salt: parsed.salt,
+        hash: parsed.hash,
+      };
+    }
+  } catch {
+    // ignore fetch error
+  }
+  return null;
+}
+
+export async function verifyRepoAdminPassword(
   password: string
 ): Promise<boolean> {
-  const stored = readJsonStorage<{ salt?: string; hash?: string } | null>(
-    STATIC_ADMIN_KEY,
-    null
+  const stored = await readRepoAdminCredential();
+  if (!stored) return false;
+  const derived = await derivePbkdf2Hex(
+    password,
+    stored.salt,
+    stored.iterations || 100000
   );
-  if (!stored?.salt || !stored?.hash) return false;
-  const candidate = await sha256Hex(`${stored.salt}:${password}`);
-  return candidate === stored.hash;
+  return derived === stored.hash;
+}
+
+export async function buildRepoAdminJson(password: string): Promise<string> {
+  const saltBytes = crypto.getRandomValues(new Uint8Array(16));
+  const salt = bytesToHex(saltBytes);
+  const iterations = 100000;
+  const hash = await derivePbkdf2Hex(password, salt, iterations);
+  return (
+    JSON.stringify(
+      {
+        algorithm: 'PBKDF2-SHA256',
+        iterations,
+        salt,
+        hash,
+        createdAt: new Date().toISOString(),
+      },
+      null,
+      2
+    ) + '\n'
+  );
 }
 
 export async function fetchGithubReleaseHybrid(
