@@ -1,6 +1,6 @@
 export type PlatformType = 'mobile' | 'tv' | 'both';
 
-export type MainTab = 'home' | 'mobile' | 'tv' | 'upload';
+export type MainTab = 'home' | 'mobile' | 'tv' | 'contact' | 'upload';
 
 export interface AppItem {
   id: string;

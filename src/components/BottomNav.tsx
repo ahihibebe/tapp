@@ -1,5 +1,5 @@
 import React from 'react';
-import { Home, PlusCircle, Smartphone, Tv } from 'lucide-react';
+import { Home, MessageCircle, PlusCircle, Smartphone, Tv } from 'lucide-react';
 import type { MainTab } from '../types';
 
 interface BottomNavProps {
@@ -29,6 +29,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
     { id: 'home', label: 'Trang chủ', icon: Home, count: counts.all },
     { id: 'mobile', label: 'Mobile', icon: Smartphone, count: counts.mobile },
     { id: 'tv', label: 'Android TV', icon: Tv, count: counts.tv },
+    { id: 'contact', label: 'Liên hệ', icon: MessageCircle },
     { id: 'upload', label: 'Tải lên', icon: PlusCircle, count: counts.custom },
   ];
 
@@ -40,8 +41,8 @@ export const BottomNav: React.FC<BottomNavProps> = ({
       className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe shadow-[0_-2px_10px_rgba(15,23,42,0.04)]"
     >
       <div
-        className={`max-w-4xl mx-auto grid h-16 ${
-          isAdmin ? 'grid-cols-4' : 'grid-cols-3'
+        className={`max-w-4xl mx-auto grid h-14 pt-0.5 ${
+          isAdmin ? 'grid-cols-5' : 'grid-cols-4'
         }`}
       >
         {items.map((item) => {
@@ -76,6 +77,12 @@ export const BottomNav: React.FC<BottomNavProps> = ({
             </button>
           );
         })}
+      </div>
+
+      <div className="border-t border-slate-100/90 py-1.5 text-center select-none">
+        <span className="text-[11px] font-medium text-slate-600 opacity-60 tracking-wide">
+          Deside by Trường
+        </span>
       </div>
     </nav>
   );

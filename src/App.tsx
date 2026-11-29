@@ -16,6 +16,7 @@ import { AdminAuthModal } from './components/AdminAuthModal';
 import { AppDetailSheet } from './components/AppDetailSheet';
 import { BottomNav } from './components/BottomNav';
 import { CategoryCard } from './components/CategoryCard';
+import { ContactView } from './components/ContactView';
 import { EditAppModal } from './components/EditAppModal';
 import { RepoSyncModal } from './components/RepoSyncModal';
 import { UploadView } from './components/UploadView';
@@ -427,12 +428,13 @@ export default function App() {
   const getTabHeading = () => {
     if (activeTab === 'mobile') return 'Ứng dụng Mobile';
     if (activeTab === 'tv') return 'Ứng dụng Android TV';
+    if (activeTab === 'contact') return 'Liên hệ & Góp ý';
     if (activeTab === 'upload') return 'Tải lên & GitHub';
     return 'TApp';
   };
 
   return (
-    <div className="min-h-screen bg-[#f1f5f9] text-slate-900 pb-24">
+    <div className="min-h-screen bg-[#f1f5f9] text-slate-900 pb-32">
       {/* Compact Sticky Top Bar */}
       <header className="sticky top-0 z-30 h-14 bg-white/95 backdrop-blur-md border-b border-slate-200/90">
         <div className="max-w-6xl mx-auto h-full px-4 flex items-center justify-between gap-4">
@@ -447,7 +449,7 @@ export default function App() {
             TApp
           </button>
 
-          {activeTab !== 'upload' ? (
+          {activeTab !== 'upload' && activeTab !== 'contact' ? (
             <div className="relative flex-1 max-w-md">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -582,7 +584,9 @@ export default function App() {
           </div>
         ) : null}
 
-        {activeTab === 'upload' && isAdmin ? (
+        {activeTab === 'contact' ? (
+          <ContactView onNotify={showToast} />
+        ) : activeTab === 'upload' && isAdmin ? (
           <UploadView
             existingCategories={existingCategories}
             customApps={customApps}
@@ -680,7 +684,7 @@ export default function App() {
 
       {/* Live Online Counter Pill */}
       <div
-        className="fixed bottom-[74px] right-4 z-30 bg-[#16a34a] text-white px-3.5 py-1.5 rounded-full shadow-md flex items-center gap-2 text-xs font-bold tabular-nums select-none"
+        className="fixed bottom-[96px] right-4 z-30 bg-[#16a34a] text-white px-3.5 py-1.5 rounded-full shadow-md flex items-center gap-2 text-xs font-bold tabular-nums select-none"
         aria-label={`${onlineCount} người đang trực tuyến`}
       >
         <span

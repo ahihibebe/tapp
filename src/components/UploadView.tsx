@@ -392,6 +392,15 @@ export const UploadView: React.FC<UploadViewProps> = ({
           </header>
 
           <form onSubmit={handleSubmit} className="p-5 space-y-5">
+            {isStaticMode ? (
+              <div className="rounded-xl px-3.5 py-2.5 text-xs bg-amber-50 border border-amber-200 text-amber-900 leading-relaxed">
+                Bạn đang thao tác trên <strong>trang tĩnh GitHub Pages</strong>{' '}
+                (không dùng được <code>GITHUB_TOKEN</code> của máy chủ AI
+                Studio). Để <strong>tự động đẩy lên GitHub</strong>, hãy mở
+                trang ứng dụng trên AI Studio để tải lên; hoặc thêm tại đây rồi
+                dán vào <code>public/apps.json</code>.
+              </div>
+            ) : null}
             {!isStaticMode && githubSyncInfo.checked ? (
               <div
                 className={`rounded-xl px-3.5 py-2.5 text-xs flex items-center justify-between gap-2 border ${

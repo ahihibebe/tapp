@@ -98,13 +98,15 @@ export const RepoSyncModal: React.FC<RepoSyncModalProps> = ({
               <>
                 <p>
                   Đang có <strong>{unsyncedCount} thay đổi</strong> chỉ lưu tạm
-                  trên trình duyệt này. Trên GitHub Pages không có máy chủ nên
-                  trình duyệt không thể tự ghi trực tiếp lên GitHub.
+                  trên trình duyệt này. Trang tĩnh <code>github.io</code> không
+                  thể dùng biến <code>GITHUB_TOKEN</code> của AI Studio để tự
+                  ghi lên GitHub.
                 </p>
                 <p>
                   Hãy bấm nút bên dưới để dán vào <code>public/apps.json</code>{' '}
-                  trên GitHub (hoặc đăng nhập thêm ứng dụng trên bản chạy máy
-                  chủ đã gắn <code>GITHUB_TOKEN</code> để tự động đẩy).
+                  trên GitHub, hoặc vào <strong>trang xem trước AI Studio</strong>{' '}
+                  (có máy chủ gắn sẵn <code>GITHUB_TOKEN</code>) để tự động đẩy
+                  mỗi khi thêm ứng dụng.
                 </p>
               </>
             ) : (
