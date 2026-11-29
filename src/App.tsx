@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   CloudUpload,
+  Download,
+  ExternalLink,
   Loader2,
   LogOut,
   PackageSearch,
@@ -10,6 +12,7 @@ import {
   Search,
   Shield,
   ShieldCheck,
+  Smartphone,
   X,
 } from 'lucide-react';
 import { AdminAuthModal } from './components/AdminAuthModal';
@@ -24,9 +27,11 @@ import { getLocalApkFile } from './lib/idbFiles';
 import {
   clearLocalPendingApps,
   deleteAppLocal,
+  fetchStoreApkRelease,
   incrementDownloadLocal,
   isBackendAvailable,
   loadAppsHybrid,
+  type StoreApkRelease,
 } from './lib/storage';
 import type { AppItem, MainTab } from './types';
 
@@ -51,6 +56,7 @@ export default function App() {
   const [showAdminModal, setShowAdminModal] = useState(false);
   const [onlineCount, setOnlineCount] = useState<number>(1);
   const [toastMsg, setToastMsg] = useState<string>('');
+  const [storeRelease, setStoreRelease] = useState<StoreApkRelease | null>(null);
 
   const isAdmin = Boolean(adminToken);
 
@@ -99,6 +105,9 @@ export default function App() {
       .finally(() => {
         if (active) setLoading(false);
       });
+    fetchStoreApkRelease().then((rel) => {
+      if (active) setStoreRelease(rel);
+    });
     return () => {
       active = false;
     };
@@ -582,6 +591,74 @@ export default function App() {
               </p>
             </div>
           </div>
+        ) : null}
+
+        {/* Attached TApp Android APK Release Card on Homepage */}
+        {activeTab === 'home' && !searchQuery.trim() ? (
+          <section className="rounded-2xl bg-white border border-slate-200/90 shadow-xs overflow-hidden">
+            <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-[#0d47a1] to-[#1976d2] text-white flex items-center justify-center shrink-0 shadow-xs">
+                  <Smartphone className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="font-bold text-sm sm:text-[15px] text-slate-900 truncate">
+                      TApp cho Android (.APK)
+                    </h2>
+                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-blue-50 text-[#0d47a1] border border-blue-200/70 tabular-nums">
+                      {storeRelease?.tagName || 'v1.0.0'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 truncate mt-0.5 tabular-nums">
+                    {storeRelease?.apkUrl
+                      ? `Bản Release chính thức${storeRelease.apkSize ? ` · ${storeRelease.apkSize}` : ''} · Tải về cài đặt ngay`
+                      : 'Bản đóng gói Android từ GitHub Releases (tự động build qua Actions)'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={
+                    storeRelease?.releaseUrl ||
+                    'https://github.com/ahihibebe/tapp/releases'
+                  }
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Xem trang GitHub Releases"
+                  className="hidden sm:inline-flex items-center gap-1 h-9 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition-colors"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Release</span>
+                </a>
+                {storeRelease?.apkUrl ? (
+                  <a
+                    href={storeRelease.apkUrl}
+                    download={storeRelease.apkName || 'TApp.apk'}
+                    onClick={() => showToast('Đang tải xuống TApp.apk')}
+                    className="h-9 px-3.5 rounded-xl bg-[#16a34a] hover:bg-[#15803d] text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs transition-colors whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5 stroke-[2.5]" />
+                    <span>Tải APK</span>
+                  </a>
+                ) : (
+                  <a
+                    href={
+                      storeRelease?.releaseUrl ||
+                      'https://github.com/ahihibebe/tapp/releases'
+                    }
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="h-9 px-3.5 rounded-xl bg-[#0d47a1] hover:bg-[#1565c0] text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs transition-colors whitespace-nowrap"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Xem Release</span>
+                  </a>
+                )}
+              </div>
+            </div>
+          </section>
         ) : null}
 
         {activeTab === 'contact' ? (

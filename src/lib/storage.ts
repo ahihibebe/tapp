@@ -60,6 +60,70 @@ export function getRepoEditAppsUrl(): string {
   return `https://github.com/${owner}/${repo}/edit/main/public/apps.json`;
 }
 
+export interface StoreApkRelease {
+  tagName: string;
+  releaseUrl: string;
+  apkUrl: string | null;
+  apkName: string | null;
+  apkSize: string | null;
+}
+
+export async function fetchStoreApkRelease(): Promise<StoreApkRelease> {
+  const detected = detectGitHubRepoFromLocation();
+  const owner = detected?.owner || 'ahihibebe';
+  const repo = detected?.repo || 'tapp';
+  const fallbackReleaseUrl = `https://github.com/${owner}/${repo}/releases`;
+
+  try {
+    const res = await fetch(
+      `https://api.github.com/repos/${owner}/${repo}/releases/latest`,
+      {
+        headers: { Accept: 'application/vnd.github+json' },
+        cache: 'no-store',
+      }
+    );
+    if (!res.ok) {
+      return {
+        tagName: 'v1.0.0',
+        releaseUrl: fallbackReleaseUrl,
+        apkUrl: null,
+        apkName: null,
+        apkSize: null,
+      };
+    }
+
+    const data = (await res.json()) as {
+      tag_name?: string;
+      html_url?: string;
+      assets?: Array<{
+        name: string;
+        size: number;
+        browser_download_url: string;
+      }>;
+    };
+
+    const apkAsset = (data.assets || []).find((a) =>
+      a.name.toLowerCase().endsWith('.apk')
+    );
+
+    return {
+      tagName: data.tag_name || 'v1.0.0',
+      releaseUrl: data.html_url || fallbackReleaseUrl,
+      apkUrl: apkAsset ? apkAsset.browser_download_url : null,
+      apkName: apkAsset ? apkAsset.name : null,
+      apkSize: apkAsset ? formatFileSize(apkAsset.size) : null,
+    };
+  } catch {
+    return {
+      tagName: 'v1.0.0',
+      releaseUrl: fallbackReleaseUrl,
+      apkUrl: null,
+      apkName: null,
+      apkSize: null,
+    };
+  }
+}
+
 export function buildShareableAppsJson(apps: AppItem[]): {
   json: string;
   excludedLocalApkCount: number;
